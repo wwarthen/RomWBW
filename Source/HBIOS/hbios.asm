@@ -9709,6 +9709,7 @@ HB_MODSTART	.EQU	$
 ;  - NABUKBD
 ;  - USB_KYB
 ;  - TKY
+;  - KEMOJO
 ;
 #IF (PPKENABLE)
   #INCLUDE "ppk.asm"
@@ -9732,6 +9733,10 @@ HB_MODSTART	.EQU	$
 ;
 #IF (TKYENABLE)
   #INCLUDE "tky.asm"
+#ENDIF
+
+#IF (KEMOJOENABLE)
+  #INCLUDE "kemojo.asm"
 #ENDIF
 ;
 ;--------------------------------------------------------------------------------------------------
