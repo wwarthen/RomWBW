@@ -2971,6 +2971,7 @@ below enumerates their values.
 | KBDDEV_NABUKB   | 0x03   | NABU Keyboard Interface                    | nabukb.asm |
 | KBDDEV_USBKYB   | 0x04   | USB Keyboard Interface                     | usbkyb.asm |
 | KBDDEV_TKY      | 0x05   | S100 FPGA Keyboard Interface               | tky.asm    |
+| KBDDEV_KEMOJO   | 0x06   | KEMOJO AVR-based Keyboard Interface        | kemojo.asm |
 
 The following codes are returned by a keyboard read to signify non-ASCII
 keystrokes (if supported by the keyboard):
