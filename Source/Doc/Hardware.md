@@ -1235,6 +1235,7 @@ ZRC physically contains no ROM and 2MB of RAM.
 * Creator: Bill Shen
 * Retrobrew Wiki: [ZRC, Z80 RAM CPLD for ROMWBW](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:zrc)
 * Google Groups: [ZRC, Z80/RAM/CPLD, minimal CP/M-ready, Z80 SBC](https://groups.google.com/g/retro-comp/c/L3W7TaDnX5A/m/ZxOgl8EIAQAJ)
+* GitHub: [ZRC](https://github.com/Plasmode/ZRC)
 
 ### ZRC Z80 CPU Module
 
@@ -1298,6 +1299,7 @@ It is designed specifically for ROM-less RomWBW. HBIOS is loaded from disk at bo
 * Creator: Bill Shen
 * Google Groups: [Bill Shen's ZRC512 SBC / RC2014 board](https://groups.google.com/g/retro-comp/c/bILDMVI97vo)
 * Retrobrew Wiki: [ZRC512, A Hobbyist-friendly Z80 SBC for ROM-less RomWBW](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:zrc512:zrc512home)
+* GitHub: [ZRC512](https://github.com/Plasmode/ZRC512)
 
 #### ROM Image File:  RCZ80_zrc512_std.rom
 
@@ -1357,6 +1359,7 @@ ROM image.
 * VCF Forums: [Eazy80, a glue-less, CP/M capable Z80 SBC](https://forum.vcfed.org/index.php?threads/eazy80-a-glue-less-cp-m-capable-z80-sbc.1251160)
 * Retrobrew Wiki: [Eazy80 Rev2, Glue-less Configuration](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:eazy80:eazy80rev2:eazy80rev2home)
 * Google Groups: [EaZy80, A Simple80 with KIO](https://groups.google.com/g/retro-comp/c/0cUDbZspHyQ)
+* GitHub Repository: [Eazy80](https://github.com/Plasmode/Eazy80)
 
 #### ROM Image File: RCZ80_ez512_std.rom
 
@@ -1424,6 +1427,7 @@ It is designed to run RomWBW. The current version is rev 2.1 replacing the older
 
 * Creator: Bill Shen
 * Retrobrew Wiki: [K80W Rev2.1, A RomWBW-capable Z80 SBC](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:k80:k80w_r21)
+* GitHub: [K80](https://github.com/Plasmode/K80)
 
 #### ROM Image File:  RCZ80_k80w_std.rom
 
@@ -1574,6 +1578,7 @@ runs the loader to bring in the 480K RomWBW image from CF disk, then start RomWB
 * Creator: Bill Shen
 * Google Groups: [RomWBW for Z80 with 512K RAM 0K ROM](https://groups.google.com/g/retro-comp/c/29DOV4eO6MU)
 * Retrobrew Wiki: [Z1RCC, A RC2014-Compatible, RomWBW-Capable Z180 SBC](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:z1rcc:rev0:home)
+* GitHub: [Z1RCC](https://github.com/Plasmode/Z1RCC)
 
 #### ROM Image File:  RCZ180_z1rcc_std.rom
 
@@ -1725,6 +1730,7 @@ ZZRCC actually contains no ROM and 512KB of RAM.
 * Retrobrew Wiki: [ZZRCC, a SBC for RC2014 based on Z280](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:zzrcc)
 * Google Groups: [ZZRCC, Z280 SBC replacing ZZ80RC and ZZ80CF](https://groups.google.com/g/retro-comp/c/lt1t3JEoiCM/m/NYeZdrFuAAAJ)
 * Google Groups: [Help porting ROMWBW to ZZRCC](https://groups.google.com/g/retro-comp/c/mBIWW18WXTE/m/E_sehx5fAwAJ)
+* GitHub: [ZZRCC](https://github.com/Plasmode/ZZRCC)
 
 ### ZZRCC Z280 CPU Module
 
@@ -1789,6 +1795,7 @@ and program an EPROM. This feature can be used to program EPROM for other comput
 
 * Creator: Bill Shen
 * Retrobrew Wiki: [ZZ80MB, A Z280-based SBC with RC2014 Expansion](https://www.retrobrewcomputers.org/doku.php?id=builderpages:plasmo:zz80mb:zz80mbr3)
+* GitHub: [ZZ80MB](https://github.com/Plasmode/ZZ80MB)
 
 #### ROM Image File:  RCZ280_zz80mb_std.rom
 
