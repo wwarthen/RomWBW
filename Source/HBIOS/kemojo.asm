@@ -80,7 +80,7 @@ KMJ_STATUS      .DB      0
 ;__________________________________________________________________________________________________
 ;
 KEMOJO_INIT:
-        LD      IY,KEMOJO_IDAT          ; POINTER TO INSTANCE DATA
+        LD      IY,KEMOJO_DDB           ; POINTER TO DDB
         CALL    NEWLINE                 ; FORMATTING
         PRTS("KEMOJO: IO=0x$")          ; DISPLAY
         LD      A,KEMOJOBASE           ; PORT SETTING
@@ -126,17 +126,17 @@ KEMOJO_INIT:
         ; SEND A COMMAND TO DISABLE THE MOUSE
         LD      A,$12
         CALL    KMJ_OUT
-        PUSH    IY              ; DE := INSTANCE DATA PTR
+        PUSH    IY              ; DE := DDB PTR
         POP     DE              ; ... FROM CALLER'S IY
         CALL    KBD_ADDENT      ; ADD ENTRY, A := UNIT ASSIGNED
-        LD      (IY+CFG_UNIT),A ; RECORD HBIOS UNIT NUMNER ASSIGNED
+        LD      (IY+DDB_UNIT),A ; RECORD HBIOS UNIT NUMBER ASSIGNED
 ;
         XOR     A
         RET
 ;
-; INSTANCE DATA
+; DEVICE DATA BLOCK
 ;
-KEMOJO_IDAT:
+KEMOJO_DDB:
         .DW     KEMOJO_FNTBL            ; DRIVER FUNCTION TABLE ADDRESS
         .DB     'K'                     ; DRIVER TYPE
         .DB     $FF                     ; HBIOS UNIT NUMBER (FILLED DYNAMICALLY, $FF=NONE)
@@ -167,6 +167,7 @@ KMJ_STAT:
         ; KMJ_DECODE WILL RETURN WITH Z SET IF NO KEY READY
         CALL    KMJ_DECODE
         JP      Z,CIO_IDLE              ; RET VIA IDLE PROCESSING IF NO KEY
+        LD      A,1                     ; ONE KEY PENDING (NZ PRESERVED)
         RET
 ;
 ;__________________________________________________________________________________________________
@@ -198,7 +199,7 @@ KMJ_READ:
 ;
 KMJ_DEVICE:
         LD      D,KBDDEV_KEMOJO         ; DEVICE TYPE
-        LD      E,(IY+CFG_DEVNUM)       ; PHYSICAL UNIT
+        LD      E,(IY+DDB_DEVNUM)       ; PHYSICAL UNIT
         XOR     A                       ; SIGNAL SUCCESS
         RET
 ;
@@ -420,7 +421,7 @@ KEYTBL_US_SHFT:
             .DB     'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I'
             .DB     'O', 'P', '{', '}', $0d, $00, 'A', 'S'
             .DB     'D', 'F', 'G', 'H', 'J', 'K', 'L', ':'
-            .DB     '"', '~', $00, '|', 'Z', 'X', 'C', 'V'
+            .DB     $22, '~', $00, '|', 'Z', 'X', 'C', 'V'
             .DB     'B', 'N', 'M', '<', '>', '?', $00, $00
             .DB     $00, ' ', $00, $e0, $e1, $e2, $e3, $e4
             .DB     $e5, $e6, $e7, $e8, $e9, $00, $00, $f2

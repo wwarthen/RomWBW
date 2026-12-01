@@ -57,17 +57,17 @@ ACIA_ACIA       .EQU    1
 ACIA_RTSON      .EQU    %10111111       ; BIT MASK TO ASSERT RTS
 ACIA_RTSOFF     .EQU    %01000000       ; BIT MASK TO DEASSERT RTS
 ;
-; PER DEVICE DATA OFFSETS IN CFG BLOCK
-; BYTES 0-7 ARE STANDARD (SEE STD.ASM DRIVER CONFIG BLOCK STANDARD OFFSETS)
+; PER DEVICE DATA OFFSETS IN DEVICE DATA BLOCK
+; BYTES 0-7 ARE STANDARD (SEE STD.ASM DEVICE DATA BLOCK STANDARD OFFSETS)
 ;
-ACIA_CFG_LINE   .EQU    CFG_LINEATTR    ; LINE CONFIGURATION (WORD)
-ACIA_CFG_TYPE   .EQU    10              ; ACIA TYPE (BYTE)
-ACIA_CFG_BASE   .EQU    11              ; BASE PORT (BYTE)
-ACIA_CFG_RCVBUF .EQU    12              ; POINTER TO RCV BUFFER STRUCT (WORD)
-ACIA_CFG_INTHND .EQU    14              ; INT HANDLER POINTER (WORD)
-ACIA_CFG_CLK    .EQU    16              ; CLOCK FREQ (DWORD)
+ACIA_DDB_LINE   .EQU    DDB_LINEATTR    ; LINE CONFIGURATION (WORD)
+ACIA_DDB_TYPE   .EQU    10              ; ACIA TYPE (BYTE)
+ACIA_DDB_BASE   .EQU    11              ; BASE PORT (BYTE)
+ACIA_DDB_RCVBUF .EQU    12              ; POINTER TO RCV BUFFER STRUCT (WORD)
+ACIA_DDB_INTHND .EQU    14              ; INT HANDLER POINTER (WORD)
+ACIA_DDB_CLK    .EQU    16              ; CLOCK FREQ (DWORD)
 ;
-ACIA_CFGSIZ     .EQU    20              ; SIZE OF CFG TBL ENTRIES
+ACIA_DDBSIZ     .EQU    20              ; SIZE OF DDB TBL ENTRIES
 ;
 ;--------------------------------------------------------------------------------------------------
 ;   HBIOS MODULE HEADER
@@ -95,26 +95,26 @@ ACIA_PREINIT:
 ; NOTE: INTS WILL BE DISABLED WHEN PREINIT IS CALLED AND THEY MUST REMIAIN
 ; DISABLED.
 ;
-        LD      B,ACIA_CFGCNT           ; LOOP CONTROL
+        LD      B,ACIA_DDBCNT           ; LOOP CONTROL
         XOR     A                       ; ZERO TO ACCUM
         LD      (ACIA_DEV),A            ; CURRENT DEVICE NUMBER
-        LD      IY,ACIA_CFG             ; POINT TO START OF CFG TABLE
+        LD      IY,ACIA_DDB             ; POINT TO START OF DDB TABLE
 ACIA_PREINIT0:
         PUSH    BC                      ; SAVE LOOP CONTROL
         CALL    ACIA_INITUNIT           ; HAND OFF TO GENERIC INIT CODE
         POP     BC                      ; RESTORE LOOP CONTROL
 ;
-        LD      A,(IY+ACIA_CFG_TYPE)    ; GET THE ACIA TYPE DETECTED
+        LD      A,(IY+ACIA_DDB_TYPE)    ; GET THE ACIA TYPE DETECTED
         OR      A                       ; SET FLAGS
         JR      Z,ACIA_PREINIT2         ; SKIP IT IF NOTHING FOUND
 ;        
-        PUSH    IY                      ; CFG ENTRY ADDRESS
+        PUSH    IY                      ; DDB ENTRY ADDRESS
         POP     DE                      ; ... TO DE
         CALL    CIO_ADDENT              ; ADD ENTRY, A := UNIT ASSIGNED
-        LD      (IY+CFG_UNIT),A         ; RECORD HBIOS UNIT NUMBER ASSIGNED
+        LD      (IY+DDB_UNIT),A         ; RECORD HBIOS UNIT NUMBER ASSIGNED
 ;
 ACIA_PREINIT2:        
-        LD      DE,ACIA_CFGSIZ          ; SIZE OF CFG ENTRY
+        LD      DE,ACIA_DDBSIZ          ; SIZE OF DDB ENTRY
         ADD     IY,DE                   ; BUMP IY TO NEXT ENTRY
         DJNZ    ACIA_PREINIT0           ; LOOP UNTIL DONE
 ;
@@ -126,7 +126,7 @@ ACIA_PREINIT3:
 ;
 ACIA_INITUNIT:
         CALL    ACIA_DETECT             ; DETERMINE ACIA TYPE
-        LD      (IY+ACIA_CFG_TYPE),A    ; SAVE IN CONFIG TABLE
+        LD      (IY+ACIA_DDB_TYPE),A    ; SAVE IN DDB TABLE
         OR      A                       ; SET FLAGS
         RET     Z                       ; ABORT IF NOTHING THERE
 
@@ -134,12 +134,12 @@ ACIA_INITUNIT:
         LD      HL,ACIA_DEV             ; POINT TO CURRENT UART DEVICE NUM
         LD      A,(HL)                  ; PUT IN ACCUM
         INC     (HL)                    ; INCREMENT IT (FOR NEXT LOOP)
-        LD      (IY+CFG_DEVNUM),A       ; UPDATE UNIT NUM
+        LD      (IY+DDB_DEVNUM),A       ; UPDATE UNIT NUM
 ;
 #IF (INTMODE == 1)
         ; ADD IM1 INT CALL LIST ENTRY
-        LD      L,(IY+ACIA_CFG_INTHND)  ; GET INT HANDLER PTR
-        LD      H,(IY+ACIA_CFG_INTHND+1) ; ... INTO HL
+        LD      L,(IY+ACIA_DDB_INTHND)  ; GET INT HANDLER PTR
+        LD      H,(IY+ACIA_DDB_INTHND+1) ; ... INTO HL
         CALL    HB_ADDIM1               ; ADD TO IM1 CALL LIST
 #ENDIF
 ;
@@ -157,15 +157,15 @@ ACIA_INITUNIT:
 ;
 ;
 ACIA_INIT:
-        LD      B,ACIA_CFGCNT           ; COUNT OF POSSIBLE ACIA UNITS
-        LD      IY,ACIA_CFG             ; POINT TO START OF CFG TABLE
+        LD      B,ACIA_DDBCNT           ; COUNT OF POSSIBLE ACIA UNITS
+        LD      IY,ACIA_DDB             ; POINT TO START OF DDB TABLE
 ACIA_INIT1:
         PUSH    BC                      ; SAVE LOOP CONTROL
-        LD      A,(IY+ACIA_CFG_TYPE)    ; GET ACIA TYPE
+        LD      A,(IY+ACIA_DDB_TYPE)    ; GET ACIA TYPE
         OR      A                       ; SET FLAGS
         CALL    NZ,ACIA_PRTCFG          ; PRINT IF NOT ZERO
         POP     BC                      ; RESTORE LOOP CONTROL
-        LD      DE,ACIA_CFGSIZ          ; SIZE OF CFG ENTRY
+        LD      DE,ACIA_DDBSIZ          ; SIZE OF DDB ENTRY
         ADD     IY,DE                   ; BUMP IY TO NEXT ENTRY
         DJNZ    ACIA_INIT1              ; LOOP TILL DONE
 ;
@@ -188,23 +188,23 @@ ACIA1_INT:
 #IF (INTMODE == 1)
 ;
 ACIA0_INT:
-        LD      IY,ACIA0_CFG            ; POINT TO ACIA0 CFG
+        LD      IY,ACIA0_DDB            ; POINT TO ACIA0 DDB
         JR      ACIA_INTRCV             ; TRY TO RECEIVE FROM IT AND RETURN
 ;
 #IF (ACIACNT >= 2)
 ;
 ACIA1_INT:
-        LD      IY,ACIA1_CFG            ; POINT TO ACIA1 CFG
+        LD      IY,ACIA1_DDB            ; POINT TO ACIA1 DDB
         JR      ACIA_INTRCV             ; TRY TO RECEIVE FROM IT AND RETURN
 ;
 #ENDIF
 ;
 ; HANDLE INT FOR A SPECIFIC CHANNEL
-; BASED ON UNIT CFG POINTED TO BY IY
+; BASED ON DEVICE DATA BLOCK POINTED TO BY IY
 ;
 ACIA_INTRCV:
         ; CHECK TO SEE IF SOMETHING IS ACTUALLY THERE
-        LD      C,(IY+ACIA_CFG_BASE)    ; CMD/STAT PORT TO C
+        LD      C,(IY+ACIA_DDB_BASE)    ; CMD/STAT PORT TO C
         IN      A,(C)                   ; GET STATUS
         RRA                             ; READY BIT TO CF
 	JR	C,ACIA_INTRCV1		; RECEIVE CHAR
@@ -218,8 +218,8 @@ ACIA_INTRCV1:
         IN      A,(C)                   ; READ PORT
         DEC     C                       ; BACK TO CONTROL PORT
         LD      B,A                     ; SAVE BYTE READ
-        LD      L,(IY+ACIA_CFG_RCVBUF)  ; SET HL TO
-        LD      H,(IY+ACIA_CFG_RCVBUF+1) ; ... START OF BUFFER STRUCT
+        LD      L,(IY+ACIA_DDB_RCVBUF)  ; SET HL TO
+        LD      H,(IY+ACIA_DDB_RCVBUF+1) ; ... START OF BUFFER STRUCT
         LD      A,(HL)                  ; GET COUNT
         CP      ACIA_BUFSZ              ; COMPARE TO BUFFER SIZE
         JR      Z,ACIA_INTRCV4          ; BAIL OUT IF BUFFER FULL, RCV BYTE DISCARDED
@@ -289,7 +289,7 @@ ACIA_FNTBL:
 ACIA_IN:
         CALL    ACIA_IST                ; CHAR WAITING?
         JR      Z,ACIA_IN               ; LOOP IF NOT
-        LD      C,(IY+ACIA_CFG_BASE)    ; C := ACIA BASE PORT
+        LD      C,(IY+ACIA_DDB_BASE)    ; C := ACIA BASE PORT
         INC     C                       ; BUMP TO DATA PORT
         IN      E,(C)                   ; GET BYTE
         XOR     A                       ; SIGNAL SUCCESS
@@ -300,15 +300,15 @@ ACIA_IN:
 ACIA_IN:
         CALL    ACIA_IST                ; SEE IF CHAR AVAILABLE
         JR      Z,ACIA_IN               ; LOOP UNTIL SO
-        LD      L,(IY+ACIA_CFG_RCVBUF)  ; SET HL TO
-        LD      H,(IY+ACIA_CFG_RCVBUF+1) ; ... START OF BUFFER STRUCT
+        LD      L,(IY+ACIA_DDB_RCVBUF)  ; SET HL TO
+        LD      H,(IY+ACIA_DDB_RCVBUF+1) ; ... START OF BUFFER STRUCT
         HB_DI                           ; AVOID COLLISION WITH INT HANDLER
         LD      A,(HL)                  ; GET COUNT
         DEC     A                       ; DECREMENT COUNT
         LD      (HL),A                  ; SAVE UPDATED COUNT
         CP      ACIA_BUFSZ / 4          ; BUFFER LOW THRESHOLD
         JR      NZ,ACIA_IN1             ; IF NOT, BYPASS SETTING RTS
-        LD      C,(IY+ACIA_CFG_BASE)    ; C IS CMD/STATUS PORT ADR
+        LD      C,(IY+ACIA_DDB_BASE)    ; C IS CMD/STATUS PORT ADR
         LD      A,(ACIA_CMD)            ; CONFIG BYTE W/O RTS BIT
         AND     ACIA_RTSON              ; ASSERT RTS
         OUT     (C),A                   ; DO IT
@@ -349,7 +349,7 @@ ACIA_IN2:
 ACIA_OUT:
         CALL    ACIA_OST                ; READY FOR CHAR?
         JR      Z,ACIA_OUT              ; LOOP IF NOT
-        LD      C,(IY+ACIA_CFG_BASE)    ; C := ACIA CMD PORT
+        LD      C,(IY+ACIA_DDB_BASE)    ; C := ACIA CMD PORT
         INC     C                       ; BUMP TO DATA PORT
         OUT     (C),E                   ; SEND CHAR FROM E
         XOR     A                       ; SIGNAL SUCCESS
@@ -360,7 +360,7 @@ ACIA_OUT:
 #IF (INTMODE != 1)
 ;
 ACIA_IST:
-        LD      C,(IY+ACIA_CFG_BASE)    ; STATUS PORT
+        LD      C,(IY+ACIA_DDB_BASE)    ; STATUS PORT
         IN      A,(C)                   ; GET STATUS
         AND     $01                     ; ISOLATE BIT 0 (RX READY)
         JP      Z,CIO_IDLE              ; NOT READY, RETURN VIA IDLE PROCESSING
@@ -371,8 +371,8 @@ ACIA_IST:
 #ELSE
 ;
 ACIA_IST:
-        LD      L,(IY+ACIA_CFG_RCVBUF)  ; GET ADDRESS
-        LD      H,(IY+ACIA_CFG_RCVBUF+1) ; ... OF RECEIVE BUFFER
+        LD      L,(IY+ACIA_DDB_RCVBUF)  ; GET ADDRESS
+        LD      H,(IY+ACIA_DDB_RCVBUF+1) ; ... OF RECEIVE BUFFER
         LD      A,(HL)                  ; BUFFER UTILIZATION COUNT
         OR      A                       ; SET FLAGS
         JP      Z,CIO_IDLE              ; NOT READY, RETURN VIA IDLE PROCESSING
@@ -383,7 +383,7 @@ ACIA_IST:
 ;
 ;
 ACIA_OST:
-        LD      C,(IY+ACIA_CFG_BASE)    ; CMD PORT
+        LD      C,(IY+ACIA_DDB_BASE)    ; CMD PORT
         IN      A,(C)                   ; GET STATUS
         AND     $02                     ; ISOLATE BIT 2 (TX EMPTY)
         JP      Z,CIO_IDLE              ; NOT READY, RETURN VIA IDLE PROCESSING
@@ -414,7 +414,7 @@ ACIA_INITDEV0:
 #IF (ACIADEBUG)
         CALL    NEWLINE
         PRTS("ACIA$")
-        LD      A,(IY+CFG_DEVNUM)
+        LD      A,(IY+DDB_DEVNUM)
         CALL    PRTDECB
         CALL    COUT
         CALL    PC_COLON
@@ -427,8 +427,8 @@ ACIA_INITDEV0:
         JR      NZ,ACIA_INITDEV1        ; IF DE == -1, REINIT CURRENT CONFIG
 ;
         ; LOAD EXISTING CONFIG TO REINIT
-        LD      E,(IY+ACIA_CFG_LINE)    ; LOW BYTE
-        LD      D,(IY+ACIA_CFG_LINE+1)  ; HIGH BYTE        
+        LD      E,(IY+ACIA_DDB_LINE)    ; LOW BYTE
+        LD      D,(IY+ACIA_DDB_LINE+1)  ; HIGH BYTE        
 ;
 ACIA_INITDEV1:
         LD      (ACIA_NEWCFG),DE        ; SAVE NEW CONFIG
@@ -454,10 +454,10 @@ ACIA_INITDEV1:
 ;
         ; BAUD RATE
         PUSH    DE                      ; SAVE REQUESTED CONFIG
-        LD      L,(IY+ACIA_CFG_CLK)     ; LOAD CLK FREQ
-        LD      H,(IY+ACIA_CFG_CLK+1)   ; ... INTO DE:HL
-        LD      E,(IY+ACIA_CFG_CLK+2)   ; ... "
-        LD      D,(IY+ACIA_CFG_CLK+3)   ; ... "
+        LD      L,(IY+ACIA_DDB_CLK)     ; LOAD CLK FREQ
+        LD      H,(IY+ACIA_DDB_CLK+1)   ; ... INTO DE:HL
+        LD      E,(IY+ACIA_DDB_CLK+2)   ; ... "
+        LD      D,(IY+ACIA_DDB_CLK+3)   ; ... "
         LD      C,75                    ; BAUD RATE ENCODING CONSTANT
         CALL    ENCODE                  ; C = TEST BAUD RATE (ENCODED) = BAUDTST
         POP     DE                      ; GET REQ CONFIG BACK, D = BAUDREQ
@@ -535,8 +535,8 @@ ACIA_INITWS2:
 ;
         ; SAVE CONFIG PERMANENTLY NOW
         LD      DE,(ACIA_NEWCFG)        ; GET NEW CONFIG BACK
-        LD      (IY+ACIA_CFG_LINE),E    ; SAVE LOW WORD
-        LD      (IY+ACIA_CFG_LINE+1),D  ; SAVE HI WORD
+        LD      (IY+ACIA_DDB_LINE),E    ; SAVE LOW WORD
+        LD      (IY+ACIA_DDB_LINE+1),D  ; SAVE HI WORD
 ;
         JR      ACIA_INITGO
 ;
@@ -559,7 +559,7 @@ ACIA_INITGO:
 #ENDIF
 ;
         ; PROGRAM THE ACIA CHIP
-        LD      C,(IY+ACIA_CFG_BASE)    ; COMMAND PORT
+        LD      C,(IY+ACIA_DDB_BASE)    ; COMMAND PORT
         LD      A,$03                   ; MASTER RESET
         OUT     (C),A                   ; DO IT
         LD      A,(ACIA_CMD)            ; RESTORE CONFIG VALUE
@@ -568,8 +568,8 @@ ACIA_INITGO:
 #IF (INTMODE == 1)
 ;
         ; RESET THE RECEIVE BUFFER
-        LD      E,(IY+ACIA_CFG_RCVBUF)
-        LD      D,(IY+ACIA_CFG_RCVBUF+1) ; DE := _CNT
+        LD      E,(IY+ACIA_DDB_RCVBUF)
+        LD      D,(IY+ACIA_DDB_RCVBUF+1) ; DE := _CNT
         XOR     A                       ; A := 0
         LD      (DE),A                  ; _CNT = 0
         INC     DE                      ; DE := ADR OF _HD
@@ -595,8 +595,8 @@ ACIA_INITGO:
 ;
 ;
 ACIA_QUERY:
-        LD      E,(IY+ACIA_CFG_LINE)    ; FIRST CONFIG BYTE TO E
-        LD      D,(IY+ACIA_CFG_LINE+1)  ; SECOND CONFIG BYTE TO D
+        LD      E,(IY+ACIA_DDB_LINE)    ; FIRST CONFIG BYTE TO E
+        LD      D,(IY+ACIA_DDB_LINE+1)  ; SECOND CONFIG BYTE TO D
         XOR     A                       ; SIGNAL SUCCESS
         RET                             ; DONE
 ;
@@ -604,17 +604,17 @@ ACIA_QUERY:
 ;
 ACIA_DEVICE:
         LD      D,CIODEV_ACIA           ; D := DEVICE TYPE
-        LD      E,(IY+CFG_DEVNUM)       ; E := PHYSICAL UNIT
+        LD      E,(IY+DDB_DEVNUM)       ; E := PHYSICAL UNIT
         LD      C,$00                   ; C := DEVICE TYPE, 0x00 IS RS-232
         LD      H,0                     ; H := 0, DRIVER HAS NO MODES
-        LD      L,(IY+ACIA_CFG_BASE)    ; L := BASE I/O ADDRESS
+        LD      L,(IY+ACIA_DDB_BASE)    ; L := BASE I/O ADDRESS
         XOR     A                       ; SIGNAL SUCCESS
         RET
 ;
 ; ACIA DETECTION ROUTINE
 ;
 ACIA_DETECT:
-        LD      A,(IY+ACIA_CFG_BASE)    ; BASE PORT ADDRESS
+        LD      A,(IY+ACIA_DDB_BASE)    ; BASE PORT ADDRESS
         LD      C,A                     ; PUT IN C FOR I/O
         CALL    ACIA_DETECT2            ; CHECK IT
         JR      Z,ACIA_DETECT1          ; FOUND IT, RECORD IT
@@ -648,15 +648,15 @@ ACIA_PRTCFG:
         ; ANNOUNCE PORT
         CALL    NEWLINE                 ; FORMATTING
         PRTS("ACIA$")                   ; FORMATTING
-        LD      A,(IY+CFG_DEVNUM)       ; DEVICE NUM
+        LD      A,(IY+DDB_DEVNUM)       ; DEVICE NUM
         CALL    PRTDECB                 ; PRINT DEVICE NUM
         PRTS(": IO=0x$")                ; FORMATTING
-        LD      A,(IY+ACIA_CFG_BASE)    ; GET BASE PORT
+        LD      A,(IY+ACIA_DDB_BASE)    ; GET BASE PORT
         CALL    PRTHEXBYTE              ; PRINT BASE PORT
 
         ; PRINT THE ACIA TYPE
         CALL    PC_SPACE                ; FORMATTING
-        LD      A,(IY+ACIA_CFG_TYPE)    ; GET ACIA TYPE BYTE
+        LD      A,(IY+ACIA_DDB_TYPE)    ; GET ACIA TYPE BYTE
         RLCA                            ; MAKE IT A WORD OFFSET
         LD      HL,ACIA_TYPE_MAP        ; POINT HL TO TYPE MAP TABLE
         CALL    ADDHLA                  ; HL := ENTRY
@@ -666,13 +666,13 @@ ACIA_PRTCFG:
         CALL    WRITESTR                ; PRINT IT
 ;
         ; ALL DONE IF NO ACIA WAS DETECTED
-        LD      A,(IY+ACIA_CFG_TYPE)    ; GET ACIA TYPE BYTE
+        LD      A,(IY+ACIA_DDB_TYPE)    ; GET ACIA TYPE BYTE
         OR      A                       ; SET FLAGS
         RET     Z                       ; IF ZERO, NOT PRESENT
 ;
         PRTS(" MODE=$")                 ; FORMATTING
-        LD      E,(IY+ACIA_CFG_LINE)    ; LOAD CONFIG
-        LD      D,(IY+ACIA_CFG_LINE+1)  ; ... WORD TO DE
+        LD      E,(IY+ACIA_DDB_LINE)    ; LOAD CONFIG
+        LD      D,(IY+ACIA_DDB_LINE+1)  ; ... WORD TO DE
         CALL    PS_PRTSC0               ; PRINT CONFIG
 ;
         XOR     A
@@ -725,12 +725,12 @@ ACIA1_BUFSZ     .EQU    $ - ACIA1_BUF   ; SIZE OF RING BUFFER
 ;
 #ENDIF
 ;
-; ACIA PORT TABLE
+; ACIA DEVICE DATA BLOCK TABLE
 ;
-ACIA_CFG:
+ACIA_DDB:
 ;
-ACIA0_CFG:
-        ; ACIA MODULE A CONFIG
+ACIA0_DDB:
+        ; ACIA MODULE A DEVICE DATA BLOCK
         .DW     ACIA_FNTBL              ; DRIVER FUNCTION TABLE ADDRESS
         .DB     'C'                     ; DRIVER TYPE
         .DB     $FF                     ; HBIOS UNIT NUMBER (FILLED DYNAMICALLY, $FF=NONE)
@@ -754,8 +754,8 @@ ACIA0_CFG:
 ;
 #IF (ACIACNT >= 2)
 ;
-ACIA1_CFG:
-        ; ACIA MODULE B CONFIG
+ACIA1_DDB:
+        ; ACIA MODULE B DEVICE DATA BLOCK
         .DW     ACIA_FNTBL              ; DRIVER FUNCTION TABLE ADDRESS
         .DB     'C'                     ; DRIVER TYPE
         .DB     $FF                     ; HBIOS UNIT NUMBER (FILLED DYNAMICALLY, $FF=NONE)
@@ -779,10 +779,10 @@ ACIA1_CFG:
 ;
 #ENDIF
 ;
-ACIA_CFGCNT     .EQU    ($ - ACIA_CFG) / ACIA_CFGSIZ
+ACIA_DDBCNT     .EQU    ($ - ACIA_DDB) / ACIA_DDBSIZ
 ;
-#IF (($ - ACIA_CFG) != (ACIA_CFGCNT * ACIA_CFGSIZ))
-	.ECHO	"*** INVALID ACIA CONFIG TABLE ***\n"
+#IF (($ - ACIA_DDB) != (ACIA_DDBCNT * ACIA_DDBSIZ))
+	.ECHO	"*** INVALID ACIA DDB TABLE ***\n"
 	!!!!!
 #ENDIF
 ;

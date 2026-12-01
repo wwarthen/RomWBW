@@ -42,17 +42,6 @@
 ;     MACRO BELOW TO ADJUST THE DELAY.  SEE MORE COMMENTS BELOW
 ;     WHERE THE TMS_IODELAY MACRO IS DEFINED.
 ;
-; TMS KEYBOARD HARDWARE OPTIONS:
-;   - N8	PPK	PPIBASE=$84
-;   - N8PC	PSK	DATA=$80, STATUS=$81
-;   - RC	PSK	DATA=$60, STATUS=$64
-;   - MKY	MKY
-;   - UKY	UKY
-;   - MBC	PSK	DATA=$E2, STATUS=$E3
-;   - DUO	PSK	DATA=$4C, STATUS=$4D
-;   - NABU	NABUKB
-;   - MECB	PPK	PPIBASE=$84
-;
 ;======================================================================
 ; TMS DRIVER - CONSTANTS
 ;======================================================================
@@ -222,7 +211,7 @@ TMS_INITPHASE:
 ;======================================================================
 ;
 TMS_PREINIT:
-	LD	IY,TMS_IDAT		; POINTER TO INSTANCE DATA
+	LD	IY,TMS_DDB		; POINTER TO DDB
 ;
 	; DISABLE INTERRUPT GENERATION UNTIL AFTER INTERRUPT HANDLER
 	; HAS BEEN INSTALLED.
@@ -235,7 +224,7 @@ TMS_PREINIT:
 	RET
 ;
 TMS_INIT:
-	LD	IY,TMS_IDAT		; POINTER TO INSTANCE DATA
+	LD	IY,TMS_DDB		; POINTER TO DDB
 ;
 #IF (CPUFAM == CPU_Z180)
 	CALL	TMS_Z180IO
@@ -385,9 +374,9 @@ TMS_INIT4:
 #ENDIF
 ;
 	; ADD OURSELVES TO VDA DISPATCH TABLE
-	LD	DE,TMS_IDAT		; DE := TMS INSTANCE DATA PTR
+	LD	DE,TMS_DDB		; DE := TMS DDB PTR
 	CALL	VDA_ADDENT		; ADD ENTRY, A := UNIT ASSIGNED
-	LD	(IY+CFG_UNIT),A		; RECORD HBIOS UNIT NUMBER ASSIGNED
+	LD	(IY+DDB_UNIT),A		; RECORD HBIOS UNIT NUMBER ASSIGNED
 ;
 	XOR	A			; SIGNAL SUCCESS
 	RET
@@ -409,10 +398,6 @@ TMS_FNTBL:
 	.DW	TMS_VDAFIL
 	.DW	TMS_VDACPY
 	.DW	TMS_VDASCR
-	.DW	VDA_NOFUNC	; STAT
-	.DW	VDA_NOFUNC	; FLUSH
-	.DW	VDA_NOFUNC	; READ
-;
 	.DW	TMS_VDARDC
 #IF (($ - TMS_FNTBL) != (VDA_FNCNT * 2))
 	.ECHO	"*** INVALID TMS FUNCTION TABLE ***\n"
@@ -1445,10 +1430,10 @@ TMS_VDPID	.DB	0		; VDP CHIP ID (TMSVDP_...)
 TMS_RAMID	.DB	0		; VDP VRAM SIZE ID
 ;
 ;==================================================================================================
-;   TMS DRIVER - INSTANCE DATA
+;   TMS DRIVER - DEVICE DATA BLOCK
 ;==================================================================================================
 ;
-TMS_IDAT:
+TMS_DDB:
 	.DW	TMS_FNTBL		; DRIVER FUNCTION TABLE ADDRESS
 	.DB	'V'			; DRIVER TYPE
 	.DB	$FF			; HBIOS UNIT NUMBER (FILLED DYNAMICALLY, $FF=NONE)
@@ -1457,11 +1442,6 @@ TMS_IDAT:
 	.DW	TMS_STR_TAG		; DRIVER TAG STRING PTR
 	.DB	TMS_DATREG
 	.DB	TMS_CMDREG
-;
-;==================================================================================================
-;   TMS DRIVER - KEYBOARD INSTANCE DATA
-;==================================================================================================
-;
 ;
 ;==================================================================================================
 ;   TMS DRIVER - TMS9918 REGISTER INITIALIZATION

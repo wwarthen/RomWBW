@@ -2345,37 +2345,19 @@ scroll the entire screen contents.  New lines revealed during the scroll
 character attribute and color.  The cursor position will **not** be 
 updated.  The Status (A) is a standard HBIOS result code.
 
-### Function 0x4C -- Video Keyboard Status (VDAKST)
-
-Deprecated -- keyboard functions have moved to the Keyboard (KBD)
-function group, see [Function 0x70 -- Keyboard Status (KBDSTAT)].
-Video drivers no longer implement this function and return ERR_NOFUNC.
-
-### Function 0x4D -- Video Keyboard Flush (VDAKFL)
-
-Deprecated -- keyboard functions have moved to the Keyboard (KBD)
-function group, see [Function 0x71 -- Keyboard Flush (KBDFLUSH)].
-Video drivers no longer implement this function and return ERR_NOFUNC.
-
-### Function 0x4E -- Video Keyboard Read (VDAKRD)
-
-Deprecated -- keyboard functions have moved to the Keyboard (KBD)
-function group, see [Function 0x72 -- Keyboard Read (KBDREAD)].
-Video drivers no longer implement this function and return ERR_NOFUNC.
-
-### Function 0x4F -- Read a character at current video position (VDARDC)
+### Function 0x4C -- Read a character at current video position (VDARDC)
 
 | **Entry Parameters**                   | **Returned Values**                    |
 |----------------------------------------|----------------------------------------|
-| B: 0x4F                                | A: Status                              |
+| B: 0x4C                                | A: Status                              |
 | C: Video Unit                          | E: Character                           |
 |                                        | B: Color                               |
-|                                        | E: Attribute                           |
+|                                        | C: Attribute                           |
 
 This function will return the character data from the current cursor 
 position of the display of the specified Video Unit (C).  The data 
 returned includes the Character (E) value, the Color (B), and the 
-Attribute (E) corresponding to the current cursor position. If the 
+Attribute (C) corresponding to the current cursor position. If the 
 display does not support colors or attributes then this function will 
 return color white on black with no attributes.  The ability to perform 
 this function may not be available for all video devices. The Status (A)
