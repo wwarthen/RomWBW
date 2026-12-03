@@ -8,8 +8,9 @@
 ; CURRENTLY CONFIGURED FOR INT #2 ON DUODYNE WITH I/O MULTI BOARD.
 ;__________________________________________________________________________________________________
 ;
+; TODO: INTS ONLY POSSIBLE ON PSK0
+;
 #IF ((INTMODE == 2) & PSKINTS))
-	; TODO: INTS ONLY POSSIBLE ON PSK0
 ;
 ;__________________________________________________________________________________________________
 ; KEYBOARD QUEUE FOR INTERRUPTS
@@ -27,11 +28,11 @@ PSKQ		.FILL	PSKQSIZ,0	; CIRCULAR KEYBOARD BUFFER ; BUFFERED. ONE KEY PRESS CAN
 ; RESET THE QUEUE TO EMPTY
 ;__________________________________________________________________________________________________
 ;
-;PSKQINIT: 
-;	XOR	A
-;	LD	(PSKQGETX),A
-;	LD	(PSKQPUTX),A
-;	RET
+PSKQINIT: 
+	XOR	A
+	LD	(PSKQGETX),A
+	LD	(PSKQPUTX),A
+	RET
 ;
 ;__________________________________________________________________________________________________
 ; KEYBOARD INTERRUPT VECTOR
@@ -76,7 +77,6 @@ PSK_IN_P:
 ; READ FROM INTERRUPT QUEUE
 ;
 #IF ((INTMODE == 2) & PSKINTS))
-	; TODO: INTS ONLY POSSIBLE ON PSK0
 ;
 PSK_IN_Q:
 PSKQPOP:
@@ -105,7 +105,6 @@ PSK_Q_IDX:
 #ENDIF
 ;
 #IF ((INTMODE == 2) & PSKINTS))
-	; TODO: INTS ONLY POSSIBLE ON PSK0
 PSK_IN	.EQU	PSK_IN_Q
 #ELSE
 PSK_IN	.EQU	PSK_IN_P
@@ -127,7 +126,6 @@ PSK_IST_P:
 ; STATUS FROM INTERRUPT QUEUE
 ;
 #IF ((INTMODE == 2) & PSKINTS))
-	; TODO: INTS ONLY POSSIBLE ON PSK0
 ;
 PSK_IST_Q:
 PSKQLEN:				; EXIT WITH NUMBER OF CHARACTERS IN QUEUE
@@ -141,7 +139,6 @@ PSKQLEN:				; EXIT WITH NUMBER OF CHARACTERS IN QUEUE
 ; 	RETURN INDICATION OF KEYBOARD DATA READY
 ;
 #IF ((INTMODE == 2) & PSKINTS))
-	; TODO: INTS ONLY POSSIBLE ON PSK0
 PSK_IST	.EQU	PSK_IST_Q
 #ELSE
 PSK_IST	.EQU	PSK_IST_P
@@ -182,7 +179,6 @@ PSK_OST:
 ;__________________________________________________________________________________________________
 ;
 #IF ((INTMODE == 2) & PSKINTS & 0)
-	; TODO: INTS ONLY POSSIBLE ON PSK0
 PSKQDBG:
 	PUSH	HL
 	PUSH	DE
