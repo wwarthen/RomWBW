@@ -37,6 +37,7 @@ SETTRK:
 
 SETSEC:
 	LD	(SEKSEC),BC
+	LD	(CPMSEC),BC	; No skew, so logical sector is the same
 ;	CALL	PRTSTRD
 ;	DEFB	'[SETSEC$'
 ;	CALL	PRTHEXWORD
@@ -358,6 +359,21 @@ RWMOVE:	CALL	MOVE		; Handle possible inter-bank move
 	CALL	WRITEHST	; Write to disk
 	LD	A,(ERFLAG)	; .Load resulting status
 	RET			; ..return it to caller
+
+;.....
+; Convert logical record to host sector (moved from SECTRAN.Z80)
+; Enter with logical record in A,  Exit with logical host sector in A
+
+PHYSEC:	LD	C,A		; Save logical record
+	LD	A,(SECSHF)	; Get sector shift
+	LD	B,A		; Make loop count
+	INC	B		; Comp for djnz
+	LD	A,C		; Restore logical record
+	JR	PHYLP1		; Do xlate
+
+PHYLOP:	SRL	A		; Divide by 2
+PHYLP1:	DJNZ	PHYLOP		; Loop as required
+	RET			; Exit w/ logical host sector in A
 
 ;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ; Blocking/De-blocking variables

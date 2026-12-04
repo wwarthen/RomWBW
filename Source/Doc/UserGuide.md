@@ -1793,6 +1793,7 @@ The following table shows the disk images available.
 | xxx_aztec.img     | Aztec C Compiler                     | No       |
 | xxx_bascomp.img   | Microsoft Basic-80 Compiler          | No       |
 | xxx_blank.img     | _empty image_                        | No       |
+| xxx_bp.img        | BPBIOS (ZCPR4 + ZSDOS2) OS           | Yes      |
 | xxx_cowgol.img    | Cowgol 2.0 Compiler                  | No       |
 | xxx_cpm22.img     | DRI CP/M 2.2 Operating System        | Yes      |
 | xxx_cpm3.img      | DRI CP/M 3 Operating System          | Yes      |
@@ -2951,6 +2952,76 @@ is analogous to the CP/M 2.2 `STAT` command.  Do **not** use the CP/M
 - The QPM disk image is not included as one of the slices on the
   RomWBW Combo Disk Image.  If you want to include QPM, you can do
   so by following the directions in Source/Images/Readme.txt.
+
+## BPBIOS
+
+BPBIOS is the final evolution of the ZCPR and ZSDOS projects.  It
+provides a CP/M 2.2 compatibile operating environment, but is far
+more sophisticated.  It supports a banked memroy environment like
+CP/M 3.
+
+Refer to the ReadMe.txt file in Source/BPBIOS for more details
+regarding the RomWBW adaptation and customizations.
+
+#### Documentation
+
+* [BPBIOS Manual]($doc_root$/CPM/BPBIOS)
+
+#### Boot Disk
+
+Since BPBIOS boots via Z-System, you can make a bootable
+BPBIOS disk using `ZSYS.SYS` as described in [Z-System] above.  You
+will need to add a `PROFILE.SUB` file to auto-start BPBIOS itself.
+
+#### Launching BPBIOS
+
+BPBIOS is started indirectly from CP/M.  In other words, you first
+start CP/M (or an equivalent like ZSDOS).  Once CP/M is running,
+you launch BPBIOS using the LDSYS utility specifying the BPBIOS
+variant you want to start.  For example:
+
+`LDSYS BP41BNK`
+
+will start the BP41BNK variant of BPBIOS.  You can replace BP41BNK
+with any of the images described below.
+
+Starting from the RomWBW Boot Loader, you would boot the slice
+containing BPBIOS.  This will load ZSDOS to an `A>` prompt.  At this
+prompt, enter `LDSYS` and the name of the BPBIOS image you want to
+start.
+
+You may add a `PROFILE.SUB` SUBMIT batch file to the BPBIOS slice to
+automate the startup of BPBIOS.
+
+Upon startup, drive A will be the same slice that you chose from
+the Boot Loader originally.  Additional drives will be assigned per
+normal RomWBW drive mapping.
+
+#### Character Device Mapping
+
+All BPBIOS character I/O is currently mapped to the active HBIOS
+console device.
+
+#### Notes
+
+- Drive letters are assigned when BPBIOS starts and follows the rules 
+  documented in the RomWBW User Guide.  The drive assignments are
+  displayed when BPBIOS starts, but unlike CP/M 2.2, it just provides the
+  HBIOS disk unit number, not the device name.  On a typical system
+  booted from the first slice of a hard disk, A: is the boot slice, B:
+  is the RAM disk, C: is the ROM disk, and the remaining hard disk slices
+  follow.
+
+- The physical floppy and hard drive menus in BPCNFG no longer have
+  any effect.  BPFORMAT and other utilities that use the B/P floppy
+  parameters directly are not supported.  The RomWBW equivalents must
+  be used.
+
+- The startup ZEX scripts (Z33.ZEX, ZST.ZEX, ZSTF.ZEX) and named
+  directories (BPBIO.NDR, BPBIOZ33.NDR) assume A: is the boot disk,
+  B: is the RAM disk, and C: is the ROM disk.  If your system assigns
+  drives differently (e.g. no RAM/ROM disk), these will need to be
+  adjusted.
 
 ## UCSD p-System
 

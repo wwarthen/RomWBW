@@ -46,6 +46,7 @@
 ;   2026-09-27 [WBW] Handle numerics in device names
 ;                    Improve formatting of assigned output
 ;   2026-09-28 [WBW] Add column header for full assignment listing
+;   2026-12-04 [WBW] Support for BPBIOS
 ;_______________________________________________________________________________
 ;
 ; ToDo:
@@ -62,7 +63,7 @@ restart	.equ	$0000		; CP/M restart vector
 bdos	.equ	$0005		; BDOS invocation vector
 bnksel	.equ	$FFF3		; HBIOS bank select vector
 ;
-stamp	.equ	$40		; loc of RomWBW CBIOS zero page stamp
+stamp	.equ	$40		; loc of RomWBW CBIOS/BPBIOS zero page stamp
 ;
 cr	.equ	13		; carriage return char
 lf	.equ	10		; line feed char
@@ -138,6 +139,8 @@ init:
 	; get location of config data and verify integrity
 	ld	hl,stamp	; HL := adr or RomWBW zero page stamp
 	ld	a,(hl)		; get first byte of RomWBW marker
+	cp	'B'		; BPBIOS marker?
+	jp	z,initbp	; if so, handle BPBIOS
 	cp	'W'		; match?
 	jp	nz,errinv	; abort with invalid config block
 	inc	hl		; next byte (marker byte 2)
@@ -145,15 +148,8 @@ init:
 	cp	~'W'		; match?
 	jp	nz,errinv	; abort with invalid config block
 	inc	hl		; next byte (major/minor version)
-	ld	a,(hl)		; load it
-	cp	RMJ << 4 | RMN	; match?
-	jp	nz,errver	; abort with invalid os version
-	inc	hl		; next byte (update/patch)
-	ld	a,(hl)		; load it
-	and	$F0		; eliminate patch num
-	cp	RUP << 4	; match?
-	jp	nz,errver	; abort with invalid os version
-	inc	hl		; bump past version info
+	call	chkver		; check version, bump past it
+	ret	nz		; abort with invalid os version
 ;
 	; dereference HL to point to CBIOS extension data
 	ld	a,(hl)		; dereference HL
@@ -325,6 +321,109 @@ initc4:
  	; return success
 	xor	a		; signal success
 	ret			; return
+;
+; BPBIOS initialization
+;
+; BPBIOS (running ZSDOS, so it reports CP/M 2.2) places a stamp in
+; page zero like CBIOS, but with a marker of 'B',~'B'.  The stamp
+; points to the BPBIOS extension block which describes the drive
+; slots.  Each logical drive (DPHTBL entry) points to the DPH of a
+; drive slot, and the HBIOS unit and slice are stored at fixed
+; offsets from the DPH.  Everything is in common memory.
+;
+initbp:
+	inc	hl		; next byte (marker byte 2)
+	ld	a,(hl)		; load it
+	cp	~'B'		; match?
+	jp	nz,errinv	; abort with invalid config block
+	inc	hl		; next byte (major/minor version)
+	call	chkver		; check version, bump past it
+	ret	nz		; abort with invalid os version
+;
+	; dereference HL to point to BPBIOS extension block
+	ld	a,(hl)		; dereference HL
+	inc	hl		;   ... to point to
+	ld	h,(hl)		;   ... BPBIOS extension
+	ld	l,a		;   ... block
+	ld	a,(hl)		; get block version
+	cp	1		; expected version?
+	jp	nz,errver	; abort with invalid os version
+	inc	hl		; bump past version
+	ld	de,bpxdat	; local copy of extension block
+	ld	bc,bpxsiz	; size of extension block data
+	ldir			; copy it
+	ld	a,(bpndrv)	; number of drive slots
+	cp	16		; must be 16
+	jp	nz,errver	; abort with invalid os version
+;
+	ld	a,$FF		; set BPBIOS
+	ld	(bpmod),a	; ... mode flag
+;
+	; build working drive map from DPHTBL and drive slots
+	ld	hl,(bpdtbl)	; BPBIOS DPH pointer table
+	ld	de,mapwrk	; working drive map
+	ld	b,16		; 16 drives
+initbp1:
+	push	bc		; save loop control
+	ld	c,(hl)		; BC := DPH
+	inc	hl		; ...
+	ld	b,(hl)		; ...
+	inc	hl		; bump to next DPHTBL entry
+	push	hl		; save it
+	ld	a,b		; check for
+	or	c		; ... zero
+	jr	z,initbp2	; if zero, drive not assigned
+	ld	a,(bpunit)	; offset of unit in slot
+	call	bpfld		; HL := adr of unit
+	ld	a,(hl)		; get unit
+	ld	(de),a		; save to drive map
+	inc	de		; bump to slice
+	ld	a,(bpslic)	; offset of slice in slot
+	call	bpfld		; HL := adr of slice
+	ld	a,(hl)		; get slice
+	ld	(de),a		; save to drive map
+	dec	de		; back to start of entry
+initbp2:
+	ld	a,4		; size of drive map entry
+	ex	de,hl		; bump DE
+	call	addhl		; ... to next
+	ex	de,hl		; ... drive map entry
+	pop	hl		; recover DPHTBL pointer
+	pop	bc		; recover loop control
+	djnz	initbp1		; loop as needed
+;
+ 	; return success
+	xor	a		; signal success
+	ret			; return
+;
+; Compute address of a BPBIOS drive slot field
+; BC = DPH address, A = signed offset from DPH
+; Returns HL = BC + A
+;
+bpfld:
+	ld	l,a		; offset to L
+	add	a,a		; sign bit to CF
+	sbc	a,a		; A := $00 or $FF
+	ld	h,a		; sign extend into H
+	add	hl,bc		; add DPH address
+	ret
+;
+; Check the RomWBW version bytes in the page zero stamp
+; HL = address of version bytes
+; Returns HL bumped past version bytes, NZ on error (reported)
+;
+chkver:
+	ld	a,(hl)		; load it
+	cp	RMJ << 4 | RMN	; match?
+	jp	nz,errver	; abort with invalid os version
+	inc	hl		; next byte (update/patch)
+	ld	a,(hl)		; load it
+	and	$F0		; eliminate patch num
+	cp	RUP << 4	; match?
+	jp	nz,errver	; abort with invalid os version
+	inc	hl		; bump past version info
+	xor	a		; signal success
+	ret
 ;
 ; Process command line
 ;
@@ -517,6 +616,10 @@ usage:
 	call	crlf		; formatting
 	ld	de,msgban1	; point to version message part 1
 	call	prtstr		; print it
+	ld	de,msgbp	; assume BPBIOS
+	ld	a,(bpmod)	; get BPBIOS mode flag
+	or	a		; set flags
+	jr	nz,usage1	; if BPBIOS, jump ahead
 	ld	de,msg22	; assume CP/M 2.2
 	ld	a,(cpmver)	; low byte of ver
 	cp	$30		; CP/M 3.0?
@@ -1097,6 +1200,9 @@ bootmat3:
 ; Install the new drive map into CBIOS
 ;
 install:
+	ld	a,(bpmod)	; get BPBIOS mode flag
+	or	a		; set flags
+	jp	nz,instbp	; handle BPBIOS
 	ld	a,(cpmver)	; low byte of CP/M version
 	cp	$30		; CP/M 3.0?
 	jp	nc,instcpm3	; handle CP/M 3.0 or greater
@@ -1448,6 +1554,82 @@ instc3:
 	ld	de,scbpb	; scb parameter block adr
 	call	bdos
 ;
+	call	drvrst		; perform BDOS drive reset
+;
+	xor	a		; signal success
+	ret
+;
+; Install the new drive map into BPBIOS
+;
+; Drive slot N is used for drive N.  The HBIOS unit and slice are
+; stored in the slot and DPHTBL is updated.  BPBIOS DSKBLD then
+; reallocates the ALV/CSV buffers.  Drives that do not fit in the
+; buffer space (or are invalid) are removed by DSKBLD.
+;
+instbp:
+	; write out any pending BPBIOS disk write (BIOS FLUSH)
+	ld	hl,(bioloc)	; start of BIOS jump table
+	ld	de,24 * 3	; offset of FLUSH entry
+	add	hl,de		; HL := FLUSH entry
+	call	jphl		; do it
+;
+	; update drive slots and DPHTBL
+	ld	hl,(bpslt0)	; DPH of first drive slot
+	ld	(dphadr),hl	; save as current slot
+	ld	hl,(bpdtbl)	; BPBIOS DPH pointer table
+	ld	de,mapwrk	; working drive map
+	ld	b,16		; 16 drives
+instbp1:
+	push	bc		; save loop control
+	push	hl		; save DPHTBL entry adr
+	ld	bc,(dphadr)	; BC := DPH of slot
+	ld	a,(bpunit)	; offset of unit in slot
+	call	bpfld		; HL := adr of unit
+	ld	a,(de)		; get unit from drive map
+	ld	(hl),a		; save it in slot
+	push	af		; save unit
+	inc	de		; bump to slice
+	ld	a,(bpslic)	; offset of slice in slot
+	call	bpfld		; HL := adr of slice
+	ld	a,(de)		; get slice from drive map
+	ld	(hl),a		; save it in slot
+	inc	de		; bump
+	inc	de		; ... to next
+	inc	de		; ... drive map entry
+	pop	af		; recover unit
+	pop	hl		; recover DPHTBL entry adr
+	inc	a		; unit $FF (unassigned)?
+	jr	nz,instbp2	; if not, use slot DPH
+	ld	bc,0		; else, DPH pointer is zero
+instbp2:
+	ld	(hl),c		; save DPH pointer
+	inc	hl		; ... in DPHTBL
+	ld	(hl),b		; ... entry
+	inc	hl		; bump to next DPHTBL entry
+	push	hl		; save it
+	ld	hl,(dphadr)	; current slot DPH
+	ld	a,(bpxdsz)	; size of a drive slot
+	call	addhl		; bump to next slot
+	ld	(dphadr),hl	; save it
+	pop	hl		; recover DPHTBL entry adr
+	pop	bc		; recover loop control
+	djnz	instbp1		; loop as needed
+;
+	; rebuild BPBIOS disk buffers, A := drives removed
+	ld	hl,(bpdskb)	; BPBIOS DSKBLD address
+	call	jphl		; do it
+	or	a		; any drives removed?
+	jr	z,instbp3	; if not, skip ahead
+	push	af		; save count
+	call	crlf2		; formatting
+	ld	de,indent	; indent
+	call	prtstr		; ... to look nice
+	pop	af		; recover count
+	call	prtdecb		; print it
+	ld	de,msgdrp	; description
+	call	prtstr		; print it
+;
+instbp3:
 	call	drvrst		; perform BDOS drive reset
 ;
 	xor	a		; signal success
@@ -2595,7 +2777,20 @@ slicmem	.dw	280		; memory to allocate to next slice assigment
 col	.db	0		; current screen column
 ;
 unamod	.db	0		; $FF indicates UNA UBIOS active
+bpmod	.db	0		; $FF indicates BPBIOS active
 modcnt	.db	0		; count of drive map modifications
+;
+; Local copy of BPBIOS extension block (after the version byte)
+;
+bpxdat:
+bpdtbl	.dw	0		; DPH pointer table (DPHTBL)
+bpslt0	.dw	0		; DPH address of first drive slot
+bpxdsz	.db	0		; size of a drive slot
+bpndrv	.db	0		; number of drive slots
+bpunit	.db	0		; offset of HBIOS unit from DPH (signed)
+bpslic	.db	0		; offset of HBIOS slice from DPH (signed)
+bpdskb	.dw	0		; DSKBLD routine address
+bpxsiz	.equ	$ - bpxdat	; size of extension block data
 ;
 srcptr	.dw	0		; source pointer for copy
 dstptr	.dw	0		; destination pointer for copy
@@ -2664,10 +2859,11 @@ stack	.equ	$		; stack top
 ; Messages
 ;
 indent	.db	"   ",0
-msgban1	.db	"ASSIGN v2.7 for RomWBW CP/M ",0
+msgban1	.db	"ASSIGN v2.8 for RomWBW CP/M ",0
 msg22	.db	"2.2",0
 msg3	.db	"3",0
-msbban2	.db	",28-Sep-2026",0
+msgbp	.db	"2.2 (BPBIOS)",0
+msbban2	.db	", 04-Dec-2026",0
 msghb	.db	" (HBIOS Mode)",0
 msgub	.db	" (UBIOS Mode)",0
 msgban3	.db	"Copyright 2026, Wayne Warthen, GNU GPL v3",0
@@ -2683,8 +2879,8 @@ msguse	.db	"Usage: ASSIGN D:[=[{D:|<device>[<unitnum>]:[<slicenum>]|<unit>.<slic
 	.db	"      ASSIGN C:=3.1    (assign C: to HBIOS disk unit 3, slice 1)",13,10
 	.db	"      ASSIGN C:=       (unassign C:)",0
 msgprm	.db	"Parameter error (ASSIGN /? for usage)",0
-msginv	.db	"Unexpected CBIOS (signature missing)",0
-msgver	.db	"Unexpected CBIOS version",0
+msginv	.db	"Unexpected BIOS (signature missing)",0
+msgver	.db	"Unexpected BIOS version",0
 msgdrv1	.db	"Invalid drive letter (",0
 msgdrv2	.db	":)",0
 msgdisk	.db	"Disk ",0
@@ -2698,6 +2894,7 @@ msgint	.db	"Multiple drive letters reference one filesystem, aborting!",0
 msgnoa	.db	"Drive A: is unassigned, aborting!",0
 msgdos	.db	"DOS error, return code=0x",0
 msgmem	.db	" Disk Buffer Bytes Free",0
+msgdrp	.db	" drive(s) unassigned, not enough disk buffer space",0
 msgasn	.db	"\r\n   Device:Slice     Unit.Slice"
 	.db	"\r\n   ---------------  ----------",0
 msglst	.db	"\r\n   Unit        Device"

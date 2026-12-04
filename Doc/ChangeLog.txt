@@ -12,6 +12,7 @@ Version 3.7
 - WDC: Add interactiong configuration tool (hbconfig)
 - WBW: Refactor disk driver common functions
 - WBW: Refactor terminal emulation, new independent keyboard API
+- WBW: Dynamic drive allocation for BPBIOS
 
 Version 3.6
 -----------

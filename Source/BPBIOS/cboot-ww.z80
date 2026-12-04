@@ -4,9 +4,11 @@
 ; it is overwritten by RAM Data.  No Dflt Termcap.  ** and Termcap Dflts **
 ;	- Retro-Brew Boards W/ RomWBW HBIOS	    ***********************
 ;
-; 1.5 - 04 Sep 16 - Mods to work with HBIOS V 2.8		      LWN+WW
-; 1.4 - 15 Apr 15 - Mods to work with HBIOS V 2.7.1		      WW+LN_
-; 1.3 - 24 Mar 14 - Initial N8VEM HBIOS test release		      WW+LN
+; 2.0 - 03 Dec 26 - Dynamic drive letter allocation
+;		ALV buffer alloc replaced with DSKBLD			WW
+; 1.5 - 04 Sep 16 - Mods to work with HBIOS V 2.8			LWN+W
+; 1.4 - 15 Apr 15 - Mods to work with HBIOS V 2.7.1			WW+LN
+; 1.3 - 24 Mar 14 - Initial N8VEM HBIOS test release			WW+LN
 ; 1.2 - 30 Aug 01 - Cleaned up for GPL release, Set Bank Numbers on boot
 ;		(TPABNK only if MOVCPM) by reading Regs set by ROM.	HFB
 ; 1.1 -  8 May 97 - Added code to activate ASCI channels.		HFB
@@ -55,12 +57,10 @@ CBOOT:
 	XOR	A
 	LD	(BIOSTK),A	; Init bank switcher
 	LD	(3),HL		; Set IOBYTE and Default DU in System bank
-	CALL	HB_INIT		; Do HBIOS initialization
 	CALL	CBOOT0		; Execute main part of Cold Setup
 	LD	A,(TPABNK)
 	CALL	SELBNK		; Insure TPA is in context
 	  ELSE
-	CALL	HB_INIT		; Do HBIOS initialization
 	CALL	CBOOT0		; Execute main part of Cold Setup
 	  ENDIF		; Banked
 
@@ -97,74 +97,12 @@ CBOOT:
 	  ENDIF
 
 ;.....
-; If this system is Banked and set for Zsdos2, then ALV Buffers are in the
-; system bank and will be dynamically sized during Cold Boot.  This permits
-; BPCNFG to configure a generic IMG file for specific Hard Drive Partitions.
+; Main part of cold boot.  The disk ALV/CSV buffers are allocated after
+; the drive letters are assigned (see DRVMAP).  If this system is Banked
+; and set for Zsdos2, then ALV Buffers are in the system bank.
 
 CBOOT0:
-	LD	BC,HBF_SYSRES_INT	; HB Func: Internal Reset
-	CALL	HBX_INVOKE		; Do it
-
-	LD	HL,BRAME	; Get end of banked RAM
-	LD	(HISAV),HL	;   and save for later use
-	  IF  HARDDSK
-	LD	HL,DPHTBL	; Point to start of DPH Table
-	LD	B,16		;  do all DPHs
-DYNLP:	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)		; Get the pointer for this one
-	INC	HL		;   advance to next
-	LD	A,D		; Anything there?
-	OR	E
-	JR	Z,DYNCHK	;   jump to end if Nothing
-	DEC	DE		; Else back up Ptr to Driver
-	DEC	DE
-	LD	A,(DE)		; Get driver #
-	   IF  RAMDSK
-	DEC	A
-	DEC	A		; Hard Disk (Driver 2)?
-	JR	Z,ADDSIZ	; ..jump if so
-	DEC	A		; RAM Disk (Driver 3)?
-	   ELSE
-	CP	2		; Hard Disk (Driver 2)?
-	   ENDIF	; Ramdsk
-	JR	NZ,DYNCHK	; ..jump to end if Not
-ADDSIZ:	PUSH	BC		; Save loop counter
-	PUSH	HL		;   and ptr to DPH
-	EX	DE,HL
-	LD	DE,12		; Offset to DPB Ptr (+2 for Decs)
-	ADD	HL,DE
-	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)		; Get Addr of this DPB
-	INC	HL
-	INC	HL
-	INC	HL		; Advance to ALV Addr location
-	LD	BC,(HISAV)	;  get end of used RAM
-	LD	(HL),C		;   and save
-	INC	HL
-	LD	(HL),B		;    in DPH
-	LD	HL,5
-	ADD	HL,DE		; Advance to Size in DPB
-	LD	E,(HL)
-	INC	HL
-	LD	D,(HL)		;   and fetch Size-1
-	INC	DE		; Make = Size in Block
-	PUSH	BC		;  (save End Addr in BC)
-	LD	B,3
-DVRAME:	SRL	D		; Divide by 2
-	RR	E
-	DJNZ	DVRAME		;  *3 = Div 8
-	INC	DE		;   +1
-	EX	DE,HL
-	POP	BC		; Restore Ram End
-	ADD	HL,BC		; Add size to Starting Location
-	LD	(HISAV),HL	;   save for next drive/overflow check
-	POP	HL		; Restore DPH ptr
-	POP	BC		;   and loop ctr
-DYNCHK:	DJNZ	DYNLP		; Loop til all 16 tested
-
-	  ENDIF		;harddsk
+	CALL	HB_INIT			; Do HBIOS initialization
 
 	  IF  BANKED
 	LD	DE,USP		; Point above critical Bios Ram storage
@@ -312,42 +250,28 @@ BLKMV:	POP	BC		; And number of bytes to move
 	CALL	DEVINI		; Initialize the I/O system
 	  ENDIF			; And any device specific ram
 
-	  IF  [BANKED AND ZSDOS2]
-	LD	DE,8000H	; If ALVs in Bank, size against Bank2 Top
-	  ELSE
-	LD	DE,(USRSP)	;   else against base of User Space
-	  ENDIF
-	LD	HL,(HISAV)	; Load Highest RAM Address used
-	OR	A
-	SBC	HL,DE		; Is Needed Space > Limit?
-	JR	C,MEMOK		; ..jump if So
+; Assign drive letters to HBIOS disk units and allocate disk buffers.
+; This must be done after the BIOS RAM above has been cleared.
 
-	CALL	PRINT		; Else Warn user
-	DEFB	CR,LF,7,'++ Mem Ovfl +','+'+80H
+	LD	HL,BRAME	; ALV/CSV buffers start at end of BIOS RAM
+	LD	(DBBASE),HL
+	  IF  [BANKED AND ZSDOS2]
+	LD	HL,8000H	; If ALVs in Bank, size against Bank2 Top
+	  ELSE
+	LD	HL,(USRSP)	;   else against base of User Space
+	  ENDIF
+	LD	(DBLIM),HL
+	CALL	DRVMAP		; Assign drive letters
+	CALL	BDSKBLD		; Allocate buffers, A = drives not fitting
+	LD	(HISAV),A	;  save for message below
 
 ; Sign on the system
 
-MEMOK:
 	CALL	PRINT
 	  IF  MOVCPM		; Space is critical for boot tracks
 	DEFB	CR,LF,'RetroB'	;  Save all bytes possible
 	  ELSE			;   Otherwise sign on with complete name
 	DEFB	CR,LF,'Retro-Brew '
-;	    IF  SBC
-;	DEFB	' SBC V1/2 '
-;	    ENDIF	;SBC
-;	    IF  SIMH
-;	DEFB	'ON SimH '
-;	    ENDIF	;SIMH
-;	    IF  ZETA
-;	DEFB	' ZETA '
-;	    ENDIF	;ZETA
-;	    IF  N8
-;	DEFB	' N8 '
-;	    ENDIF	;N8
-;	    IF  MK4
-;	DEFB	' Mark IV '
-;	    ENDIF	;MK4
 	  ENDIF		; MOVCPM
 	DEFB	'B/P 50.00k Bios'	;**** Do NOT alter this string ****
 
@@ -371,33 +295,280 @@ MEMOK:
 	    ENDIF	; CLKSET
 	DEFB	'Set'
 	  ENDIF		; Clock
-	DEFB	CR,LF,'  High-Density Floppy'
-	  IF  FDDMA
-	DEFB	' (DMA-driven IO)'
-	  ELSE
-	DEFB	' (Polled IO)'
-	  ENDIF		; FDDMA
-	  IF  HARDDSK
-	DEFB	CR,LF,'  HBIOS Hard Disk Driver'
-	    IF  HDDMA
-	DEFB	' (DMA-driven IO)'
-	    ELSE
-	DEFB	' (Polled IO)'
-	    ENDIF	;HDDMA
-	  ENDIF		; HARDDSK
+	DEFB	CR,LF,'  RomWBW HBIOS Disk Driver'
 	  IF  FASTWB
 	DEFB	CR,LF,'  Warm Boot from RAM'
 	  ENDIF		;FASTWB
-;	  IF  RAMDSK
-	DEFB	CR,LF,'  RAM Disk (A:)'
-;	  ENDIF		;RAMDSK
 	  IF  BIOERM
 	DEFB	CR,LF,'  Full Error Messages'
 	  ENDIF		;BIOERM
 	DEFB	CR,LF+80H
 
+	CALL	DMPRT		; Show drive assignments
+	LD	A,(HISAV)	; Any drives dropped for lack of space?
+	OR	A
+	JR	Z,CBOOTX	; ..jump if not
+	CALL	PRINT
+	DEFB	CR,LF,7,'++ Buffer space exceeded, drives dropped +','+'+80H
+CBOOTX:	CALL	PRINT
+	DEFB	CR,LF+80H
+
 	EI		; Turn Interrupts back on
 	RET		; ..and return
+
+;.....
+; Assign drive letters to HBIOS disk units and slices.  This follows the
+; RomWBW CP/M 3 BIOS: the boot unit/slice is A:, then the remaining HBIOS
+; disk units in unit order.  Hard disks get 8, 4 or 2 slices for 1, 2 or
+; more hard disks.  Non-removable units that are offline are skipped.
+
+DRVMAP:	; Clear the DPH table
+	LD	HL,DPHTBL
+	LD	B,NDRVS*2
+DMAP0:	LD	(HL),0
+	INC	HL
+	DJNZ	DMAP0
+
+	; Mark all slots unassigned
+	LD	HL,SLOTS-XD_LOCK+XD_UNIT
+	LD	DE,XD_SIZE
+	LD	B,NDRVS
+DMAP1:	LD	(HL),0FFH
+	ADD	HL,DE
+	DJNZ	DMAP1
+
+	; Get the boot slice (becomes A:)
+	XOR	A
+	LD	(DMIDX),A	; Start with A:
+	LD	BC,HBF_BOOTINFO	; HBIOS Func: Get Boot Info
+	CALL	HBX_INVOKE	; D := boot unit, E := boot slice
+	LD	(BOOTSL),DE	; Save both
+
+	; Get the total count of HBIOS disk units
+	LD	BC,HBF_DIOCNT	; HBIOS Func: Disk Unit Count
+	CALL	HBX_INVOKE	; E := unit count
+	LD	A,E
+	OR	A		; Any disks?
+	RET	Z		; ..done if not
+
+	; Loop thru all disk units counting valid units (D)
+	; and valid hard disks (E)
+	LD	B,A		; Loop counter
+	LD	C,0		; Unit
+	LD	HL,DRVLST	; List of usable units
+	LD	DE,0		; D := units in list, E := hard disks
+DMAP2:	PUSH	BC
+	CALL	DMAP3		; Check unit
+	POP	BC
+	INC	C
+	DJNZ	DMAP2
+	LD	A,D
+	LD	(DRVLSC),A	; Save count of units in list
+	JR	DMAP4
+
+	; Assess a disk unit, count if valid and active, then
+	; also count as hard disk if so.
+DMAP3:	PUSH	DE
+	PUSH	HL
+	PUSH	BC
+	LD	B,HB_DIODEV	; HBIOS Func: Device Info
+	CALL	HBX_INVOKE	; C := attributes
+	LD	A,C
+	POP	BC
+	POP	HL
+	POP	DE
+
+	LD	B,A		; Attributes to B
+	BIT	6,B		; Removable?
+	JR	NZ,DMAP3A	; ..skip media check if so
+
+	PUSH	DE
+	PUSH	HL
+	PUSH	BC
+	LD	B,HB_DIOMED	; HBIOS Func: Media Info
+	LD	E,1		; Perform media discovery
+	CALL	HBX_INVOKE
+	OR	A		; Online?
+	POP	BC
+	POP	HL
+	POP	DE
+	RET	NZ		; ..skip unit if not
+
+DMAP3A:	LD	(HL),C		; Add unit to list
+	INC	HL
+	INC	D		; Count disk
+	BIT	5,B		; High capacity?
+	RET	Z		; ..done if not
+	INC	E		; Count hard disks
+	RET
+
+DMAP4:	; Derive number of slices per hard disk to assign
+	LD	A,E		; Hard disk count
+	LD	E,8		; 1 hard disk: 8 slices
+	DEC	A
+	JR	Z,DMAP5
+	LD	E,4		; 2 hard disks: 4 slices
+	DEC	A
+	JR	Z,DMAP5
+	LD	E,2		; Else 2 slices
+DMAP5:	LD	A,E
+	LD	(HDSPV),A	; Save slices per hard disk
+
+	; Always assign boot slice to A:
+	LD	DE,(BOOTSL)	; Boot unit/slice
+	CALL	DMASGN		; Assign to drive A:
+
+	; Loop thru list of valid disk units
+	LD	A,(DRVLSC)
+	OR	A
+	RET	Z
+	LD	B,A
+	LD	HL,DRVLST
+DMAP6:	PUSH	BC
+	PUSH	HL
+	LD	C,(HL)		; Unit into C
+	PUSH	BC		; Save loop control
+	LD	B,HB_DIODEV	; HBIOS Func: Device Info
+	CALL	HBX_INVOKE	; C := attributes
+	LD	A,C		; Put attributes in A
+	POP	BC		; Recover loop control
+	LD	D,C		; D := unit
+	LD	E,0		; E := slice
+	LD	B,1		; Assume one slice for this unit for now
+	BIT	5,A		; High capacity?
+	JR	Z,DMAP7		; If not, skip ahead
+	LD	A,(HDSPV)	; Else use slices per hard disk
+	LD	B,A
+DMAP7:	LD	HL,(BOOTSL)	; H := boot unit, L := boot slice
+	LD	A,H
+	CP	D		; Boot unit?
+	JR	NZ,DMAP8
+	LD	A,L
+	CP	E		; Boot slice?
+	JR	Z,DMAP9		; If boot slice, skip, already A:
+DMAP8:	CALL	DMASGN		; Assign next drive
+DMAP9:	INC	E		; Next slice
+	DJNZ	DMAP7
+	POP	HL
+	INC	HL		; Next unit in list
+	POP	BC
+	DJNZ	DMAP6
+	RET
+
+; Assign the next drive letter using unit D, slice E.
+; Preserves BC,DE,HL.
+
+DMASGN:	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+
+	; Guard against exceeding max drive letters
+	LD	A,(DMIDX)	; Get current drive index
+	CP	NDRVS		; Any letters left?
+	JR	Z,DMASGX	; ... and ignore if not
+
+	INC	A		; Bump the index
+	LD	(DMIDX),A	; ... and save it
+
+	; Point to next drive slot to assign
+	LD	HL,SLOTS-XD_LOCK-XD_SIZE	; DPH of drive slot (A)
+	LD	BC,XD_SIZE
+DMASG1:	ADD	HL,BC
+	DEC	A
+	JR	NZ,DMASG1
+
+	; Update the drive structure (see dph-ww.lib)
+	PUSH	HL		; Save DPH
+	DEC	HL		; XD_UNIT
+	LD	(HL),D		; Assign unit field
+	LD	BC,XD_SLICE-XD_UNIT
+	ADD	HL,BC		; XD_SLICE
+	LD	(HL),E		; Assign slice field
+	POP	DE		; DE := DPH
+	LD	A,(DMIDX)	; Get drive index
+	DEC	A		; Back to value at start
+	ADD	A,A		; Double it for word offset
+	LD	HL,DPHTBL	; Point to start of table
+	CALL	ADDAHL		; Point HL to our table entry
+	LD	(HL),E		; Save the drive slot pointer
+	INC	HL
+	LD	(HL),D
+DMASGX:	POP	HL
+	POP	DE
+	POP	BC
+	RET
+
+;.....
+; Display the drive assignments
+
+DMPRT:	LD	HL,DPHTBL	; Point to drive table
+	LD	B,NDRVS		; Loop thru all
+	LD	C,'A'		; First drive letter
+DMPR1:	PUSH	BC
+	PUSH	HL
+	LD	E,(HL)		; Get DPH pointer from DPHTBL
+	INC	HL
+	LD	D,(HL)		; DE := DPH
+	LD	A,D
+	OR	E		; Drive defined?
+	JR	Z,DMPR9		; ..skip if not
+	PUSH	DE
+	PUSH	BC
+	CALL	PRINT		; Print prefix (newline, 2 spaces)
+	DEFB	CR,LF,' ',' '+80H
+	POP	BC
+	CALL	CONOUT		; Print drive letter
+	CALL	PRINT		; Formatting
+	DEFB	': = Disk',' '+80H
+	POP	HL		; DPH
+	DEC	HL		; XD_UNIT
+	LD	A,(HL)		; Get disk unit number
+	PUSH	HL
+	CALL	PDEC		; Print unit
+	LD	C,'.'		; Separator
+	CALL	CONOUT
+	POP	HL
+	LD	BC,XD_SLICE-XD_UNIT
+	ADD	HL,BC		; XD_SLICE
+	LD	A,(HL)		; Get slice number
+	CALL	PDEC		; ... and print it
+DMPR9:	POP	HL
+	INC	HL
+	INC	HL
+	POP	BC
+	INC	C
+	DJNZ	DMPR1		; Loop thru all
+	RET
+
+; Print A in decimal
+
+PDEC:	LD	E,0		; No digits printed yet
+	LD	B,100
+	CALL	PDIG
+	LD	B,10
+	CALL	PDIG
+	LD	E,B		; Always print last digit
+	LD	B,1
+PDIG:	LD	C,'0'-1
+PDIG1:	INC	C
+	SUB	B
+	JR	NC,PDIG1
+	ADD	A,B		; A := remainder
+	PUSH	AF
+	LD	A,C
+	CP	'0'		; Zero digit?
+	JR	NZ,PDIG2
+	INC	E
+	DEC	E		; Leading zero?
+	JR	Z,PDIG3		; ..skip it if so
+PDIG2:	LD	E,1		; Digits now printed
+	PUSH	BC
+	PUSH	DE
+	CALL	CONOUT
+	POP	DE
+	POP	BC
+PDIG3:	POP	AF
+	RET
 ;.....
 ; Offset to and get ENV Address and respective element size
 
@@ -420,23 +591,8 @@ HB_INIT:
 	DEFB	'[HB_INIT]',CR,LF,'$'
 	  ENDIF
 
-	;; Setup RST 08 vector
-	;LD	A,0C3H			; $C3 = JP
-	;LD	(08H),A
-	;LD	HL,HBX_INVOKE
-	;LD	(09H),HL
-	
-	;IF  BANKED
-	;
-	;; Copy vectors from TPA page zero to SYS page zero
-	;LD	BC,(TPABNK)	; C := TPABNK, B := SYSBNK
-	;CALL	XMOVE		; Set source/dest banks for copy
-	;LD	HL,0		; Source address is zero
-	;LD	DE,0		; Destination address is zero
-	;LD	BC,40H		; Copy 40H bytes
-	;CALL	MOVE		; Do it
-	;
-	;ENDIF		;BANKED
+	LD	BC,HBF_SYSRES_INT	; HB Func: Internal Reset
+	CALL	HBX_INVOKE		; Do it
 
 	  IF HB_DEBUG
 
@@ -472,23 +628,32 @@ HB_INIT:
 	
 	  ENDIF ; [HB_DEBUG]
 
-	; Update RAM and ROM DPB for true RAM/ROM sizes
-	LD	BC,HBF_MEMINFO	; HBIOS Memory Information
-	CALL	HBX_INVOKE	; Do it, D=ROM Banks, E=RAM Banks
-	PUSH	DE		; Save results
-	LD	HL,DPBROM+4	; EXM byte of ROM DPB
-	LD	A,D		; ROM bank count to accum
-	SUB	HB_ROMRESV	; Less reserved ROM banks
-	CALL	HB_FIXDPB	; Adjust ROM DPB
-	POP	DE		; Recover memory info
-	LD	HL,DPBRAM+4	; EXM byte of RAM DPB
-	LD	A,E		; ROM bank count to accum
-	SUB	HB_RAMRESV	; Less reserved RAM banks
-	CALL	HB_FIXDPB	; Adjust RAM DPB
-	RET
+	; Put the HBIOS version in the page zero stamp (see WBOOT-WW.Z80)
+	LD	BC,HBF_SYSVER	; HBIOS Func: Get Version
+	CALL	HBX_INVOKE	; D := major/minor, E := update/patch
+	LD	A,D
+	LD	(STPVER),A
+	LD	A,E
+	LD	(STPVER+1),A
 
+	; Update RAM and ROM DPB for true RAM/ROM disk sizes (from HCB)
+	LD	BC,HBF_BNKINFO	; HBIOS Func: Get Bank Info
+	CALL	HBX_INVOKE	; D := BIOS bank
+	PUSH	DE
+	LD	HL,HCB_ROMDBNKS	; ROM disk bank count in HCB
+	LD	IX,DPBROM+4	; EXM byte of ROM DPB
+	CALL	HB_FIXMD
+	POP	DE
+	LD	HL,HCB_RAMDBNKS	; RAM disk bank count in HCB
+	LD	IX,DPBRAM+4	; EXM byte of RAM DPB
+HB_FIXMD:
+	LD	B,HBF_PEEK	; HBIOS Func: Peek, D = bank
+	CALL	HBX_INVOKE	; E := bank count
+	LD	A,E
+	PUSH	IX
+	POP	HL
 HB_FIXDPB:
-	CP	16		; 16 banks = 256 blocks
+	CP	17		; <= 16 banks = <= 256 blocks
 	LD	E,0		; Init EXM value to zero
 	RL	E		; Put CF in E
 	LD	(HL),E		; Save EXM
@@ -574,9 +739,17 @@ ENV1:				; ZCPR3 enviornment descriptor ...
 				;  uses 90H to show User Area instead of Prt2
 	DEFW	EXPATH		; External path (path)
 	DEFB	EXPATHS		;
+	  IF  RCPS
 	DEFW	RCP		; Resident command package (rcp)
+	  ELSE
+	DEFW	0		; No RCP (address must be 0, not just size)
+	  ENDIF
 	DEFB	RCPS		;
+	  IF  IOPS
 	DEFW	IOP		; Input/output package (iop)
+	  ELSE
+	DEFW	0		; No IOP (address must be 0, not just size)
+	  ENDIF
 	DEFB	IOPS		;
 	DEFW	FCP		; Flow command package (fcp)
 	DEFB	FCPS		;
@@ -614,14 +787,7 @@ ENV1:				; ZCPR3 enviornment descriptor ...
 ; is active in the system.  The bits are arranged as: PONMLKJIHGFEDCBA.  When
 ; stored in memory, it is in normal form with the Low byte stored first.
 
-E_DRVL	DEFL	[DRV_A & 1] + [DRV_B & 2] + [DRV_C & 4] + [DRV_D & 8]
-E_DRVL	DEFL	E_DRVL + [DRV_E & 16] + [DRV_F & 32] + [DRV_G & 64]
-E_DRVL	DEFL	E_DRVL + [DRV_H & 128]		; Low Byte Formed
-E_DRVH	DEFL	[DRV_I & 1] + [DRV_J & 2] + [DRV_K & 4] + [DRV_L & 8]
-E_DRVH	DEFL	E_DRVH + [DRV_M & 16] + [DRV_N & 32] + [DRV_O & 64]
-E_DRVH	DEFL	E_DRVH + [DRV_P & 128]		; High Byte Formed
-
-	DEFW	E_DRVH * 256 + E_DRVL
+	DEFW	0		; (Set at boot by DSKBLD)
 	DEFB	0		;				(Reserved)
 
 	DEFB	80		; Prt 0: width
@@ -783,7 +949,13 @@ INITCS	EQU	BCODEE-CBOOT	; Size of Complete Init Code in DSEG
 	  ENDIF
 
 STKSAV:	DEFS	2		; Storage for Pointer while moving
-HISAV:	DEFS	2		; Storage for Hi-ALV address
+HISAV:	DEFS	1		; Number of drives dropped by DSKBLD
+BOOTSL:	DEFS	1		; Boot slice
+BOOTDU:	DEFS	1		; Boot unit (must follow BOOTSL)
+DMIDX:	DEFS	1		; Next drive letter to assign
+HDSPV:	DEFS	1		; Slices per hard disk
+DRVLSC:	DEFS	1		; Number of units in DRVLST
+DRVLST:	DEFS	32		; List of usable HBIOS disk units
 
 	  IF  FASTWB
 	DSEG

@@ -62,6 +62,8 @@
 ;
 ; Ver     Date        Revision Description
 ; ---   ---------   -----------------------
+; 2.0   03 Dec 26 - Drive letters mapped to HBIOS disk units at boot,
+;		    single HBIOS disk driver for all disk types		WW
 ; 1.8   04 Apr 21 - Update for ROMWBW version 3.0.1			LN
 ; 1.7   01 Jul 17 - Updated for HBIOS version 2.8.1			WW+LN
 ; 1.6	04 Sep 16 - Updated for HBIOS version 2.8 pre 5                 WW+LN
@@ -106,7 +108,6 @@ ESC	EQU	1BH
 
 WRUAL	EQU	2		; DOS code for unallocated write
 
-LOCKF	EQU	LOW [NOT AUTOSL] ;Lock flag for format default
 ALONE	EQU	FALSE		; Boot code equate
 	; Include ENV definitions
 	  IF  Z3
@@ -199,7 +200,7 @@ JDIRIO:	JP	ISTRUE		; Low Level HDC/FDC Functions
 JHDCIO:	JP	ISTRUE		; Low Level HDC Functions (combined w/FDCIO)
 JBREAD:	JP	BREAD		; BIOS Read
 JBWRT:	JP	BWRT		; BIOS Write
-JBSTRN:	JP	BSTRN		; BIOS Sectran
+JBSTRN:	JP	SECTRN		; BIOS Sectran (common, no skew)
 	    IF  INROM
 	INCLUDE	BOOTROM.Z80	; Boot Routines
 	    ENDIF		; Inrom
@@ -242,59 +243,28 @@ HSTBUF	EQU	CBOOT0		; Use CBOOT0 code for part of buffer w/below
 	DSEG
 HSTBUF	EQU	CBOOT
 	  ENDIF		;[BANKED OR INROM]
-	DEFS	1024-(INITCS)	; Use a 1 k buffer
 
-HSTSIZ	EQU	HSTBUF+1024	; Added label for Hard Drive ext. interface
+; With HBIOS, the physical sector buffer is in the HBIOS bank (HB_DSKBUF),
+; so HSTBUF is only used to hold the cold boot code.  Reserve 1K as
+; before, or just the cold boot code if it is larger.
+
+	  IF  INITCS < 1024
+	DEFS	1024-(INITCS)	; Use a 1 k buffer
+	  ENDIF
 	PAGE
 ;* * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 ;		Disk   Data   Structures
 ;* * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 
-MXFDIR	EQU	255		; Max number of dir entries-1 for floppy
+; DPBs and DPHs MUST be in Common Memory.  ZSDOS accesses them directly.
 
-MXFALC	EQU	880		; If High Density or 8" drives can be handled,
-				; set this for 880 (1.76 MB), otherwise the
-				; value can be reduced to 400 (800 KB), the
-				; maximum for 80 track, Double-Sided formats.
 	CSEG
-	  IF  BANKED
-	COMMON  /BANK2/
-	  ENDIF
 DPB:				; Marker for DPB start
-	;.XLIST			; Don't print these due to size
-	  IF  AUTOSL
-	INCLUDE DPB.LIB		; Default selection of common DD formats
-	    IF  FLOPYH
-	INCLUDE	DPB-H.LIB	; If "High-Density" Disk formats desired,
-	    ENDIF	; FLOPYH
-	    IF  FLOPY8
-	INCLUDE	DPB-8.LIB	; If 8" or HD Floppy Disks can be handled,
-	    ENDIF	;FLOPY8	;  add default Autoselect DPB's
-	    IF  MORDPB
-	INCLUDE	DPB2.LIB	; Additional assignable DPB's (4+4 unused)
-	    ENDIF	;mordpb
+	INCLUDE	DPB-WW.LIB	; One XDPB per HBIOS media ID
 
-	  ELSE		;Not autosl
-	INCLUDE	DPBRAM.LIB	; RAM-based DPB's, 1 per physical Format
-	  ENDIF		; AUTOSL
-
-NRDPB	EQU	[$-DPB]/DPBSIZ	; Calc number of DPB's
-
-	CSEG			; Hard & Ramdisk DPBs and DPHs go in Code Seg
-	;.xlist
-	  IF  HARDDSK
-				; << ****** Hardware Specific ****** >>
-				; <<  Insert DPB Info for Hard Disk  >>
-	INCLUDE	DPBHD-WW.LIB	; <<     Drives as DPBHD-xx.LIB      >>
-	  ENDIF		; HARDDSK
-	;.list
+NRDPB	EQU	NMEDIA		; Number of DPB's
 	PAGE
-	INCLUDE	DPH.LIB		; Disk parameter headers
-	;.xlist
-	  IF  HARDDSK
-	INCLUDE	DPHHD.LIB	; Insert DPH Info for Hard Disk Partitions
-	  ENDIF		;HARDDSK
-	;.list
+	INCLUDE	DPH-WW.LIB	; DPH table, drive slots and DIRBUF
 	.LIST
 
 	PAGE
@@ -400,32 +370,12 @@ DRVTBL:	LD	HL,DPHTBL	; Point to DPH table
 	PAGE
 	INCLUDE	SECTRAN.Z80	; Sector translation
 	PAGE
-	  IF  AUTOSL
-	INCLUDE	SELFLP2.Z80	; Floppy disk select
-	  ELSE
-	INCLUDE	SELFLP1.Z80
-	  ENDIF		;AUTOSL
-	PAGE
-	INCLUDE	FLOPPY.Z80	; Hardware independent floppy routines
-	PAGE
 				; << ****** Hardware Specific ****** >>
-	INCLUDE	FDC-WW.Z80	; << This Driver is for HBIOS >>
+	INCLUDE	HBDSK-WW.Z80	; << HBIOS Disk Driver (all disks) >>
 	PAGE
 			 	; << ****** Hardware Specific ****** >>
 	INCLUDE	TIM-WW.Z80	; << This Driver is for HBIOS >>
 	PAGE
-
-	  IF  HARDDSK		; << ****** Hardware Specific ****** >>
-	INCLUDE	HARD-WW.Z80	; << This Driver is for HBIOS >>
-
-	PAGE
-	  ENDIF		;HARDDSK
-
-	  IF  RAMDSK		; << ****** Hardware Specific ****** >>
-	INCLUDE	RAMD-WW.Z80	; << This Driver is for HBIOS >>
-
-	PAGE
-	  ENDIF		;RAMDSK
 
 
 				; << ****** Hardware Specific ****** >>

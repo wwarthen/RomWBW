@@ -1,0 +1,281 @@
+;======= Disk Parameter Blocks =======		************************
+;   - Retro-Brew boards w/ RomWBW HBIOS -	** Hardware Dependant **
+;						************************
+; 2.0 - 03 Dec 26 - Replaced fixed per-drive DPBs with one XDPB per
+;		HBIOS media ID.  Drive formats are now discovered
+;		at disk login via HBIOS EXTSLICE.		     WW
+;:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; There is one XDPB below for each HBIOS media ID, in media ID order
+; starting with MID_MDROM (1).  The disk select code locates the DPB
+; for a media ID as:
+;
+;	DPB + ((MediaID - 1) * DPBSIZ) + DPHDSZ
+;
+; so the entries MUST stay in media ID order and MUST all be DPBSIZ
+; bytes long.  The values match the RomWBW CP/M 2.2 CBIOS formats.
+;
+; All HBIOS disk devices use 512 byte physical sectors and none of the
+; formats use sector skew.  The XDPB prefix information is retained for
+; BPCNFG and other B/P utilities.  The RAM and ROM disk DSM and EXM
+; values are adjusted at boot (HB_INIT) to match the actual disk sizes.
+;
+; Format Type Byte 0
+; ------------------
+; D D D D D D D D
+; 7 6 5 4 3 2 1 0
+; | | | | | +-+-+--- Disk Size: 000=Fixed Disk, 001=8", 010=5.25", 011=3.5"
+; | | +-+-+--------- Track Type: 000 = Single Sided	001 = (reserved)
+; | |			010 = Sel by Sctr, Cont.  011 = Sel by Sctr, Sctr # Same
+; | |			100 = S0 All, S1 All	  101 = S0 All, S1 All - Reverse
+; | |			110 = Sel by Trk LSB	  111 = (reserved)
+; | +----------------- Track 0 Side 0: 0 = Double Dens, 1 = Single Dens
+; +------------------- 0 = Double Density, 1 = Single Density
+
+FIXDSK	EQU	00000000B
+DSK8	EQU	00000001B
+DSK5	EQU	00000010B
+DSK3	EQU	00000011B
+TSBTL	EQU	00110000B	; Side Select by Track LSB
+DD	EQU	00000000B
+
+; Format Type Byte 1
+; ------------------
+; D D D D D D D D
+; 7 6 5 4 3 2 1 0
+; | | | | | +-+-+----- Sector Size: 000=128, 001=256, 010=512, 011=1024 bytes
+; | | +-+-+----------- Allocation Size: 000=1k, 001=2k, 010=4k, 011=8k, 100=16k
+; | +----------------- (Reserved)
+; +------------------- 0 = Normal 5.25" Speed, 1 = 8" or Hi-Density Floppy
+
+SEC512	EQU	00000010B
+ALC2K	EQU	00001000B
+ALC4K	EQU	00010000B
+SPEED5	EQU	00000000B
+SPEED8	EQU	10000000B
+
+;.....
+; MID_MDROM (1) - ROM Disk (size adjusted at boot)
+
+	DEFB	'ROM Disk ',' '+80H ; Id - 10 bytes
+	DEFB	FIXDSK		    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	0		; Starting sector number
+	DEFB	16		; Physical sectors per track
+	DEFB	0		; Physical tracks/side (no meaning)
+
+DPBROM:	DEFW	64		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	1		; Extent mask (adjusted at boot)
+	DEFW	192-1		; Disk size-1 (adjusted at boot)
+	DEFW	256-1		; Directory max
+	DEFB	0F0H,0		; Alloc 0, 1
+	DEFW	0		; Check size (fixed media)
+	DEFW	0		; Track offset
+
+DPBSIZ	EQU	$-DPB		; Total size of one XDPB
+DPHDSZ	EQU	DPBROM-DPB	; XDPB header size
+
+;.....
+; MID_MDRAM (2) - RAM Disk (size adjusted at boot)
+
+	DEFB	'RAM Disk ',' '+80H ; Id - 10 bytes
+	DEFB	FIXDSK		    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	0		; Starting sector number
+	DEFB	16		; Physical sectors per track
+	DEFB	0		; Physical tracks/side (no meaning)
+
+DPBRAM:	DEFW	64		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	1		; Extent mask (adjusted at boot)
+	DEFW	128-1		; Disk size-1 (adjusted at boot)
+	DEFW	256-1		; Directory max
+	DEFB	0F0H,0		; Alloc 0, 1
+	DEFW	0		; Check size (fixed media)
+	DEFW	0		; Track offset
+
+;.....
+; MID_RF (3) - 4MB RAM Floppy
+
+	DEFB	'RAM Flopp','y'+80H ; Id - 10 bytes
+	DEFB	FIXDSK		    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	0		; Starting sector number
+	DEFB	16		; Physical sectors per track
+	DEFB	0		; Physical tracks/side (no meaning)
+
+	DEFW	64		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	0		; Extent mask
+	DEFW	2048-1		; Disk size-1
+	DEFW	512-1		; Directory max
+	DEFB	0FFH,0		; Alloc 0, 1
+	DEFW	0		; Check size (fixed media)
+	DEFW	0		; Track offset
+
+;.....
+; MID_HD (4) - Hard Disk Slice, hd512 format (512 dir entries)
+
+	DEFB	'HD512 Sli','c'+80H ; Id - 10 bytes
+	DEFB	FIXDSK		    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC4K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	0		; Starting sector number
+	DEFB	16		; Physical sectors per track
+	DEFB	0		; Physical tracks/side (no meaning)
+
+	DEFW	64		; Records per track
+	DEFB	5		; Block shift factor (4K blocks)
+	DEFB	31		; Block mask
+	DEFB	1		; Extent mask
+	DEFW	2048-1		; Disk size-1
+	DEFW	512-1		; Directory max
+	DEFB	0F0H,0		; Alloc 0, 1
+	DEFW	0		; Check size (fixed media)
+	DEFW	16		; Track offset (128K system area)
+
+;.....
+; MID_FD720 (5) - 3.5" DS/DD Floppy (720K)
+
+	DEFB	'FD 720K  ',' '+80H ; Id - 10 bytes
+	DEFB	DSK3+TSBTL+DD	    ; Format type byte 0
+	DEFB	SPEED5+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	1		; Starting sector number
+	DEFB	9		; Physical sectors per track
+	DEFB	80		; Physical tracks/side
+
+	DEFW	36		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	0		; Extent mask
+	DEFW	350		; Disk size-1
+	DEFW	128-1		; Directory max
+	DEFB	0C0H,0		; Alloc 0, 1
+	DEFW	32		; Check size
+	DEFW	4		; Track offset
+
+;.....
+; MID_FD144 (6) - 3.5" DS/HD Floppy (1.44M)
+
+	DEFB	'FD 1.44M ',' '+80H ; Id - 10 bytes
+	DEFB	DSK3+TSBTL+DD	    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	1		; Starting sector number
+	DEFB	18		; Physical sectors per track
+	DEFB	80		; Physical tracks/side
+
+	DEFW	72		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	0		; Extent mask
+	DEFW	710		; Disk size-1
+	DEFW	256-1		; Directory max
+	DEFB	0F0H,0		; Alloc 0, 1
+	DEFW	64		; Check size
+	DEFW	2		; Track offset
+
+;.....
+; MID_FD360 (7) - 5.25" DS/DD Floppy (360K)
+
+	DEFB	'FD 360K  ',' '+80H ; Id - 10 bytes
+	DEFB	DSK5+TSBTL+DD	    ; Format type byte 0
+	DEFB	SPEED5+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	1		; Starting sector number
+	DEFB	9		; Physical sectors per track
+	DEFB	40		; Physical tracks/side
+
+	DEFW	36		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	1		; Extent mask
+	DEFW	170		; Disk size-1
+	DEFW	128-1		; Directory max
+	DEFB	0F0H,0		; Alloc 0, 1
+	DEFW	32		; Check size
+	DEFW	4		; Track offset
+
+;.....
+; MID_FD120 (8) - 5.25" DS/HD Floppy (1.2M)
+
+	DEFB	'FD 1.2M  ',' '+80H ; Id - 10 bytes
+	DEFB	DSK5+TSBTL+DD	    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	1		; Starting sector number
+	DEFB	15		; Physical sectors per track
+	DEFB	80		; Physical tracks/side
+
+	DEFW	60		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	0		; Extent mask
+	DEFW	591		; Disk size-1
+	DEFW	256-1		; Directory max
+	DEFB	0F0H,0		; Alloc 0, 1
+	DEFW	64		; Check size
+	DEFW	2		; Track offset
+
+;.....
+; MID_FD111 (9) - 8" DS/DD Floppy (1.11M)
+
+	DEFB	'FD 1.11M ',' '+80H ; Id - 10 bytes
+	DEFB	DSK8+TSBTL+DD	    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC2K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	1		; Starting sector number
+	DEFB	15		; Physical sectors per track
+	DEFB	77		; Physical tracks/side
+
+	DEFW	60		; Records per track
+	DEFB	4		; Block shift factor (2K blocks)
+	DEFB	15		; Block mask
+	DEFB	0		; Extent mask
+	DEFW	569		; Disk size-1
+	DEFW	256-1		; Directory max
+	DEFB	0F0H,0		; Alloc 0, 1
+	DEFW	64		; Check size
+	DEFW	2		; Track offset
+
+;.....
+; MID_HDNEW (10) - Hard Disk Slice, hd1k format (1024 dir entries)
+
+	DEFB	'HD1K Slic','e'+80H ; Id - 10 bytes
+	DEFB	FIXDSK		    ; Format type byte 0
+	DEFB	SPEED8+SEC512+ALC4K ; Format type byte 1
+	DEFB	-1		; Skew factor (none)
+	DEFB	0		; Starting sector number
+	DEFB	16		; Physical sectors per track
+	DEFB	0		; Physical tracks/side (no meaning)
+
+	DEFW	64		; Records per track
+	DEFB	5		; Block shift factor (4K blocks)
+	DEFB	31		; Block mask
+	DEFB	1		; Extent mask
+	DEFW	2048-1-4	; Disk size-1 (less 2 reserved tracks)
+	DEFW	1024-1		; Directory max
+	DEFB	0FFH,0		; Alloc 0, 1
+	DEFW	0		; Check size (fixed media)
+	DEFW	2		; Track offset
+
+NMEDIA	EQU	[$-DPB]/DPBSIZ	; Number of media IDs in table (=10)
+
+;.....
+; Worst case buffer requirements for each class of HBIOS disk device.
+; These are used by DSKBLD to size the ALV/CSV buffers for a drive
+; based on the type of device it is assigned to, so that any media
+; that may be found in the device later will fit.
+
+HDALV	EQU	[2048-1]/8+1	; Hard disk & RAM floppy ALV (DSM max 2047)
+FDALV	EQU	710/8+1		; Floppy ALV (largest floppy DSM is 710)
+FDCSV	EQU	64		; Floppy CSV (largest floppy dir is 256)
+
+;======================= End of DPB-WW.LIB ===========================

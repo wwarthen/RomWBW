@@ -1255,6 +1255,14 @@ vs. CP/M 3.  If you utilize an RSX that modifies the BDOS version
 returned, you are likely to have serious problems.  In this case, be
 sure to use `ASSIGN` prior to loading the RSX or after it is unloaded.
 
+`ASSIGN` also works under BPBIOS.  In this case, BPBIOS allocates the
+disk buffers itself.  `ASSIGN` does not display the remaining buffer
+space and does not limit `/B` assignments to the space available.  If
+the requested assignments do not all fit, BPBIOS unassigns the drives
+that do not fit and `ASSIGN` reports how many were unassigned.  Use
+`ASSIGN` with no parameters to see the resulting assignments.  Older
+versions of `ASSIGN` refuse to run under BPBIOS.
+
 When `ASSIGN` assigns a drive letter to an area on disk (slice), it
 does **not** initialize this area.  If it was previously initialized,
 it will be ready to use with whatever data was previously stored there.

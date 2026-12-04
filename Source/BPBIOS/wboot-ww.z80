@@ -2,6 +2,8 @@
 ;	  Warm  Boot  Routine		***  Machine Dependant for Moves ***
 ;    - Retro-Brew Hardware with HBIOS -	***  and custom load formatting  ***
 ;					************************************
+; 1.3 - 04 Dec 26 - Page zero stamp and extension block for ASSIGN	WW
+; 1.2 - 03 Dec 26 - Flush host buffer					WW
 ; 1.1 - 28 Nov 16 - Modified for version 2.8 of HBIOS			WW
 ; 1.0 - 12 Jun 96 - Initial Release for P112 from YASBEC.		HFB
 ;:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
@@ -42,8 +44,14 @@ WBOOT:
 ;	defb	'WB - copied C'	; DEBUG
 ;	defb	'P','$' 	; DEBUG
 WBOOTV:
-	XOR	A	 	; Indicate "A" logged as Host Disk
-	LD	(HSTDSK),A	; ..by showing Host Disk already logged
+	; Write out any pending host buffer data.  The host buffer
+	; state is otherwise left alone: it still correctly describes
+	; the buffered sector, so no disk needs to be (re)logged here.
+	   IF  BANKED
+	XOR	A
+	LD	(BIOSTK),A	; Insure bank switcher is armed for FLUSH
+	   ENDIF
+	CALL	FLUSH		; Flush pending write (if any)
 	  ELSE			; FASTWB
 	   IF  BANKED
 	LD	SP,USP		; If banked, use stack in high common memory
@@ -117,6 +125,11 @@ LOAD1:	PUSH	DE		; Load a Sector, Save Current Track
 GOZSYS:	LD	BC,80H		; Default DMA address is 80H
 	CALL	SETDMA
 
+	LD	HL,STPIMG	; Install BPBIOS page zero stamp
+	LD	DE,STPLOC
+	LD	BC,STPSIZ
+	LDIR
+
 	LD	A,0C3H		; C3 is a JMP instruction
 	LD	(0),A		; For JMP to WBOOT
 	LD	(5),A		; For JMP to BDOS
@@ -166,6 +179,38 @@ GOZSYS:	LD	BC,80H		; Default DMA address is 80H
 ;	defb	't$'		; DEBUG
 ;	HALT			; DEBUG		
 	JP	(HL)		; Go to Z-System for further processing
+
+;.....
+; BPBIOS page zero stamp.  This is copied to 40H (in the CBIOS scratch
+; area of page zero) at every warm boot.  It allows applications such as
+; ASSIGN to identify BPBIOS and find the BPBIOS extension block.  The
+; layout matches the RomWBW CBIOS stamp, but the marker is different
+; ('B',~'B' instead of 'W',~'W') because the extension data is not the
+; same.  Older versions of ASSIGN will therefore refuse to run.
+;
+;   40H-41H: Marker ('B',~'B')
+;   42H-43H: HBIOS version: major/minor, update/patch (set at cold boot)
+;   44H-45H: Address of the BPBIOS extension block (BPX)
+
+STPLOC	EQU	40H
+STPIMG:	DEFB	'B',0BDH	; Marker ('B', ~'B')
+STPVER:	DEFB	0,0		; HBIOS version (set by HB_INIT)
+	DEFW	BPX		; Address of extension block
+STPSIZ	EQU	$-STPIMG
+
+; BPBIOS extension block.  Describes the drive slots (see DPH-WW.LIB) so
+; that ASSIGN can change the drive assignments.  To do so, ASSIGN flushes
+; the deblocker (BIOS FLUSH), stores the HBIOS unit and slice in the
+; slots, updates DPHTBL, calls DSKBLD and resets the drives.
+
+BPX:	DEFB	1		; +0  Extension block version
+	DEFW	DPHTBL		; +1  DPH pointer table (A: - P:)
+	DEFW	SLOTS-XD_LOCK	; +3  DPH address of the first drive slot
+	DEFB	XD_SIZE		; +5  Size of one drive slot
+	DEFB	NDRVS		; +6  Number of drive slots
+	DEFB	XD_UNIT		; +7  Offset of HBIOS unit from DPH (signed)
+	DEFB	XD_SLICE	; +8  Offset of HBIOS slice from DPH (signed)
+	DEFW	DSKBLD		; +9  Rebuild ALV/CSV buffers, A := drives removed
 
 	  IF  [Z3 AND HAVIOP]
 ; Aux Jump Table so IOP's can find routines.  After Cold Boot, the

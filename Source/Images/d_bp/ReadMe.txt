@@ -9,9 +9,8 @@ usage at this time.
 For information on this adaptation of BPBIOS, please refer to the
 following files in RomWBW distribution in the /Source/BPBIOS folder.
 
+ReadMe.md
 @WBW BPBIOS Errata.rtf
-@WBW Issues.txt
-@WBW Z3ENV.txt
 
 == Usage ==
 

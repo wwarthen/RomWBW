@@ -2,6 +2,8 @@
 ;  B/P BIOS Configuration and Equate File.	** System Dependant **
 ;  - Retro-Brew Processors W/ RomWBW HBIOS -	**********************
 ;	  HBIOS specific customizations
+;
+; 2.0 - 03 Dec 26 - Updated for dynamic HBIOS disk management		WW
 ;:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ; BIOS Configuration Equates and Macros
 ;
@@ -22,38 +24,26 @@ HB_DEBUG	EQU	FALSE		; See hbios.z80 file
 ;
 HB_IODEV	EQU	80H		; 0x80 is current HBIOS console
 ;
-; Set HB_MDRAM/ROM to desired HBIOS disk device numbers
+; Disk drives
 ;
-HB_MDRAM	EQU	0		; HBIOS Disk Unit #0 is usually the RAM Disk
-HB_MDROM	EQU	1		; HBIOS Disk Unit #1 is usually the ROM Disk
+; Drive letters are assigned to HBIOS disk units and slices at boot in
+; the same way as the RomWBW CP/M 3 BIOS.  The boot volume is assigned
+; to A:, then the remaining HBIOS disk units are assigned in unit order.
+; Hard disks are given 8, 4, or 2 slices (drive letters) depending on the
+; number of hard disks in the system.  Up to 16 drives are assigned.
 ;
-; Map BPBIOS logical drive numbers (0-2) to HBIOS physical disk units
-; HB_HDDEVn values map to HDRVn (see icfg-ww).
+; HB_ALVSPC is the space reserved for disk allocation (ALV) and directory
+; check (CSV) buffers.  Each drive assigned needs:
 ;
-; The values below will be the default mapping.  They can be changed
-; using BPCNFG *Physical Drive* configuration.
+;   Hard disk slice or RAM floppy:	256 bytes
+;   Floppy disk:			153 bytes
+;   RAM or ROM disk:			(disk size in KB / 16) + 1 bytes
 ;
-; If the RomWBW system has no floppy drives, then the hard disk units
-; will start right after the memory disk units.  So, the first hard disk
-; will be unit #2.  Refer to the DPH entries to see how the HBIOS
-; units are mapped to drive letters.
+; Drives that do not fit are not assigned and a warning is displayed at
+; boot.  Increasing this value reduces the TPA.  It is not used for banked
+; ZSDOS2 systems, where the buffers are in the system bank.
 ;
-HB_HDDEV0	EQU	2		; If no floppy drives in system, first HBIOS hard disk is unit #2
-HB_HDDEV1	EQU	3		; Second hard disk is HBIOS Disk Device #3
-HB_HDDEV2	EQU	4		; Third hard disk is HBIOS Disk Device #4
-;
-; Floppy disk support
-;
-; TODO: Query HBIOS to see if system has floppy drive(s).  For now
-; we do not really support floppy drives.
-;
-DRV_O		SET	NO		; YES if system has flopy drives
-DRV_P		SET	NO		; YES if system has flopy drives
-;
-; RAM/ROM Bank Reserve
-;
-HB_RAMRESV	EQU	5		; RAM reserve is 5 banks
-HB_ROMRESV	EQU	4		; ROM reserve is 4 banks
+HB_ALVSPC	EQU	3200		; ALV/CSV buffer space (bytes)
 ;
 ; Layout of RAM banks
 ;

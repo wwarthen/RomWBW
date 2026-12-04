@@ -1,0 +1,123 @@
+;:::::::::::::::::::::::::::::::::::::::::::::::*****************************
+;  DPH Pointer Table and Drive Slots		** Configuration Dependant **
+;  - Retro-Brew boards w/ RomWBW HBIOS -	*****************************
+;
+; 2.0 - 03 Dec 26 - Replaced fixed drive assignments with 16 generic
+;		drive slots that are assigned to HBIOS disk units and
+;		slices at boot.  Based on the RomWBW CP/M 3 BIOS.	WW
+; 1.0 - 31 Aug 92 - General Release.					HFB
+;:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; All access to DPH's is done through DPHTBL.  A zero in this table
+; indicates the logical drive does not exist.  The table is indexed by
+; logical drive (A-P).  To swap logical drives, exchange entries in this
+; table (e.g. BPSWAP).
+;
+; At cold boot, the drive slots are assigned to HBIOS disk units/slices
+; in the same order as the RomWBW CP/M 3 BIOS: the boot volume is A:,
+; followed by the remaining HBIOS disk units in unit order.  Hard disk
+; units get 8, 4, or 2 slices depending on the number of hard disks.
+; DSKBLD then allocates the ALV/CSV buffers for the assigned slots.
+;
+; Each drive slot is a B/P extended DPH.  The four bytes in front of the
+; DPH are the standard B/P prefix used by BPCNFG and other utilities.  The
+; bytes after the DPH are RomWBW specific.  Offsets are relative to the
+; DPH address (the address stored in DPHTBL):
+;
+;   -4  XD_LOCK		Format lock flag (always locked, 0FFH)
+;   -3  XD_TYPE		Drive type byte (set by DSKBLD)
+;   -2  XD_DRVR		Driver ID: 1=Floppy, 2=Hard disk, 3=Memory disk
+;   -1  XD_UNIT		HBIOS disk unit number, 0FFH = not assigned
+;   +0  ..+15		CP/M 2.2 DPH
+;   +16 XD_SLICE	HBIOS slice number
+;   +17 XD_MEDIA	HBIOS media ID found at last login (0 = none)
+;   +18 XD_LBA		LBA offset of slice (4 bytes), bit 31 set = LBA
+;			  addressing, clear = CHS addressing (floppy)
+;   +22 XD_ALVSZ	Size of the ALV buffer allocated (word)
+;   +24 XD_CSVSZ	Size of the CSV buffer allocated (byte)
+;
+; ASSIGN changes the drive mapping by changing XD_UNIT/XD_SLICE and
+; DPHTBL, then calling DSKBLD to rebuild the buffers.  It finds these
+; through the BPBIOS extension block (see WBOOT-WW.Z80).
+;:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+XD_LOCK	 EQU	-4
+XD_TYPE	 EQU	-3
+XD_DRVR	 EQU	-2
+XD_UNIT	 EQU	-1
+DPH_DPB	 EQU	10
+DPH_CSV	 EQU	12
+DPH_ALV	 EQU	14
+XD_SLICE EQU	16
+XD_MEDIA EQU	17
+XD_LBA	 EQU	18
+XD_ALVSZ EQU	22
+XD_CSVSZ EQU	24
+
+NDRVS	EQU	16		; Number of drive slots
+
+	CSEG
+
+DPHTBL:	DEFW	0,0,0,0,0,0,0,0	; DPH pointers for A-H (filled in at boot)
+	DEFW	0,0,0,0,0,0,0,0	; DPH pointers for I-P (filled in at boot)
+
+;.....
+; Drive slot macro.  Generates one extended DPH.
+
+DSKSLT	  MACRO
+	DEFB	TRUE		; XD_LOCK: Format lock flag
+	DEFB	FIXDSK		; XD_TYPE: Disk drive type (set by DSKBLD)
+	DEFB	0		; XD_DRVR: Driver ID (set by DSKBLD)
+	DEFB	0FFH		; XD_UNIT: HBIOS disk unit (0FFH = none)
+	DEFW	0		; Skew table pointer (no skew)
+	DEFW	0,0,0		; Scratch area
+	DEFW	DIRBUF		; Directory buffer pointer
+	DEFW	0		; DPB pointer (set at disk login)
+	DEFW	0		; CSV pointer (set by DSKBLD)
+	DEFW	0		; ALV pointer (set by DSKBLD)
+	DEFB	0		; XD_SLICE: HBIOS slice
+	DEFB	0		; XD_MEDIA: HBIOS media ID
+	DEFW	0,0		; XD_LBA: LBA offset
+	DEFW	0		; XD_ALVSZ: ALV buffer size
+	DEFB	0		; XD_CSVSZ: CSV buffer size
+	  ENDM
+
+SLOTS:	DSKSLT			; Drive slot 0
+XD_SIZE	EQU	$-SLOTS		; Size of one drive slot
+	DSKSLT			; Drive slot 1
+	DSKSLT			; Drive slot 2
+	DSKSLT			; Drive slot 3
+	DSKSLT			; Drive slot 4
+	DSKSLT			; Drive slot 5
+	DSKSLT			; Drive slot 6
+	DSKSLT			; Drive slot 7
+	DSKSLT			; Drive slot 8
+	DSKSLT			; Drive slot 9
+	DSKSLT			; Drive slot 10
+	DSKSLT			; Drive slot 11
+	DSKSLT			; Drive slot 12
+	DSKSLT			; Drive slot 13
+	DSKSLT			; Drive slot 14
+	DSKSLT			; Drive slot 15
+
+; Directory Buffer Allocation.	Only One Directory Buffer is required.  Since
+; we want it to be the first item in DSEG, it must be placed here.
+
+	DSEG
+
+	  IF  BANKED
+DIRBUF	EQU	CBOOT	; Resident Init code in here
+	  ELSE
+DIRBUF	EQU	$
+	  ENDIF	;BANKED
+	ORG	DIRBUF+128	; Directory buffer
+
+; Reserve space for the ALV/CSV buffers.  BPBUILD places the BIOS this far
+; below the Resident User Space so that DSKBLD can allocate the buffers
+; between the end of the BIOS data (BRAME) and the User Space.  This is not
+; used when the ALV/CSV buffers are in the system bank (BANKED and ZSDOS2).
+
+	COMMON	/RESVD/
+
+	DEFS	HB_ALVSPC	; ALV/CSV buffer space (see ROMWBW.LIB)
+
+;======================= End of DPH-WW.LIB =======================

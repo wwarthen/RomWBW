@@ -134,6 +134,7 @@ PSTR:	LD	A,(HL)		; General purpose print 0 or Hi-bit
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
+	RES	7,C		; Strip Hi-bit terminator before output
 	CALL	CONOUT		; Send to console device
 	POP	HL
 	POP	DE

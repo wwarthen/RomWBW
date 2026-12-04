@@ -1,0 +1,483 @@
+;::::::::::::::::::::::::::::::::::::::::::::::::**************************
+; HBIOS Disk Driver				 **  Hardware Dependent  **
+; Retro-Brew Hardware with RomWBW HBIOS		 **************************
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; This single driver handles all HBIOS disk devices (memory disks, RAM
+; floppy, hard disks and floppy disks).  It replaces the former HARD-WW,
+; RAMD-WW, FDC-WW, FLOPPY and SELFLPx modules.
+;
+; The drive slots (see DPH-WW.LIB) hold the HBIOS disk unit and slice for
+; each logical drive.  When a drive is logged in (new mount select), HBIOS
+; EXTSLICE is used to determine the media format and the LBA offset of the
+; slice.  The DPB for the media is then attached to the DPH.  Disk I/O uses
+; LBA addressing for everything except floppy disks, which use CHS.
+;
+; DSKBLD (re)builds the ALV/CSV buffers for all assigned drives.  It is
+; called at cold boot after the drive slots are assigned, and by ASSIGN
+; (through the BPBIOS extension block, see WBOOT-WW.Z80) after changing
+; the drive assignments.
+;
+; 1.0 - 03 Dec 26 - Initial release.				WW
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+	  IF  BANKED
+	COMMON	/BANK2/
+	  ELSE
+	CSEG
+	  ENDIF
+
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; Select (login) an HBIOS disk.  Called from SELDSK on a new mount.
+; Determines the media format and slice location, attaches the
+; appropriate DPB to the DPH, and sets deblocking parameters.
+;
+; Enter: (SEKDPH) = DPH of drive being selected
+; Exit : HL = DPH if OK, HL = 0 if select error
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+HBSEL:	LD	HL,(SEKDPH)	; DPH of drive being selected
+	LD	(HBDPH),HL	;  save it
+	DEC	HL		; Point to HBIOS unit (XD_UNIT)
+	LD	A,(HL)		; Get it
+	CP	0FFH		; Assigned?
+	JP	Z,SELERR	; ..select error if not
+	LD	D,A		; D := HBIOS disk unit
+	LD	BC,XD_SLICE-XD_UNIT
+	ADD	HL,BC		; Point to slice (XD_SLICE)
+	LD	E,(HL)		; E := slice
+	LD	B,HB_EXTSLICE	; HBIOS Func: Slice calculation
+	CALL	HBX_INVOKE	; Do it, B=attr, C=media, DE:HL=LBA
+	OR	A		; Error?
+	JP	NZ,SELERR	; ..select error if so
+	BIT	7,B		; Floppy device?
+	JR	NZ,HBSEL1	; ..if so, use CHS addressing
+	SET	7,D		; Else set LBA addressing flag
+HBSEL1:	LD	(HBLBA),HL	; Save LBA offset of slice
+	LD	(HBLBA+2),DE
+	LD	A,C		; Media ID to A
+	LD	(HBMID),A	;  save it
+	DEC	A		; Media ID 1..NMEDIA -> 0..NMEDIA-1
+	CP	NMEDIA		; In range? (also catches MID_NONE)
+	JP	NC,SELERR	; ..select error if not
+	INC	A		; Back to 1..NMEDIA for loop count
+	LD	B,A
+	LD	HL,DPB+DPHDSZ-DPBSIZ ; Locate DPB for this media
+	LD	DE,DPBSIZ
+HBSEL2:	ADD	HL,DE
+	DJNZ	HBSEL2		; HL := DPB for media
+	EX	DE,HL		; DE := DPB
+
+; Make sure the buffers allocated for this drive can hold the media
+
+	LD	HL,5		; Offset of DSM in DPB
+	ADD	HL,DE
+	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A		; HL := DSM
+	CALL	ALVNEED		; HL := ALV bytes needed
+	LD	B,H		; Save in BC
+	LD	C,L
+	LD	HL,(HBDPH)
+	PUSH	DE		; Save DPB
+	LD	DE,XD_ALVSZ
+	ADD	HL,DE		; Point to ALV size allocated
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)		; DE := ALV size allocated
+	INC	HL		; Point to CSV size allocated
+	EX	DE,HL		; HL := ALV allocated, DE := ptr to CSV size
+	OR	A
+	SBC	HL,BC		; Allocated - needed
+	LD	A,(DE)		; A := CSV size allocated
+	POP	DE		; Recover DPB
+	JP	C,SELERR	; ..select error if ALV too small
+	LD	HL,11		; Offset of CKS in DPB
+	ADD	HL,DE
+	CP	(HL)		; Allocated - needed (low byte)
+	JP	C,SELERR	; ..select error if CSV too small
+	INC	HL
+	LD	A,(HL)		; High byte of CKS
+	AND	7FH		; Ignore permanent media flag
+	JP	NZ,SELERR	; ..select error if way too big
+
+; Attach DPB, media ID, and LBA to the drive slot
+
+	LD	HL,(HBDPH)
+	LD	BC,DPH_DPB
+	ADD	HL,BC		; Point to DPB pointer in DPH
+	LD	(HL),E		; Save DPB
+	INC	HL
+	LD	(HL),D
+	LD	BC,XD_MEDIA-DPH_DPB-1
+	ADD	HL,BC		; Point to media ID
+	LD	A,(HBMID)
+	LD	(HL),A		; Save it
+	INC	HL		; Point to LBA (XD_LBA)
+	EX	DE,HL		; Destination to DE
+	LD	HL,HBLBA	; Source is LBA just found
+	LD	BC,4
+	LDIR			; Save LBA offset in slot
+	JP	SETPARMS	; Set deblocking parameters & return DPH
+
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; Read and Write physical sector.  HSTDPH, HSTTRK and HSTSEC identify
+; the sector.  Data is transferred to/from the 512 byte disk buffer in the
+; HBIOS bank (HB_DSKBUF).
+;
+; Exit : A = 0, Z if OK, A <> 0, NZ if error (ERFLAG also set)
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+HBRD:	LD	B,HB_DIOREAD	; HBIOS Func: Disk Read
+	JR	HBIO		; Continue in common code
+
+HBWR:	XOR	A		; Show no active writes pending
+	LD	(HSTWRT),A
+	LD	B,HB_DIOWRITE	; HBIOS Func: Disk Write
+
+HBIO:	PUSH	BC		; Save HBIOS function
+	LD	HL,(HSTDPH)	; DPH of host drive
+	DEC	HL		; Point to HBIOS unit (XD_UNIT)
+	LD	A,(HL)
+	LD	(HBUNIT),A	; Save it
+	LD	BC,XD_LBA-XD_UNIT
+	ADD	HL,BC		; Point to LBA offset (XD_LBA)
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)		; DE := LBA offset low word
+	INC	HL
+	LD	C,(HL)
+	INC	HL
+	LD	B,(HL)		; BC := LBA offset high word
+	BIT	7,B		; LBA addressing?
+	JR	Z,HBIOC		; ..jump if not (CHS for floppy)
+
+; LBA := LBA offset + (track * 16) + sector
+
+	PUSH	BC		; Save LBA offset high word
+	PUSH	DE		;  and low word
+	LD	HL,(HSTTRK)	; Track
+	LD	E,0		; E:HL := track
+	LD	B,4		; Multiply by 16 (16 sectors per track)
+HBIO1:	ADD	HL,HL
+	RL	E
+	DJNZ	HBIO1
+	LD	A,(HSTSEC)	; Combine with sector (0-15)
+	OR	L
+	LD	L,A		; E:HL := track * 16 + sector
+	LD	D,B		; D := 0 (B is 0 from DJNZ)
+	POP	BC		; LBA offset low word
+	ADD	HL,BC		; Add it
+	EX	DE,HL		; HL := high word, DE := low word
+	POP	BC		; LBA offset high word
+	ADC	HL,BC		; Add it with carry
+	EX	DE,HL		; DE:HL := LBA (with LBA flag)
+	JR	HBIO2
+
+; CHS (floppy): Cylinder := track / 2, Head := track & 1, Sector
+
+HBIOC:	LD	HL,(HSTTRK)	; Track
+	LD	D,0
+	SRL	H		; Shift head bit out of track
+	RR	L		;  ..and into carry
+	RL	D		;   ..then into D
+	LD	A,(HSTSEC)
+	LD	E,A		; E := sector
+
+HBIO2:	LD	A,(HBUNIT)	; HBIOS disk unit
+	LD	C,A
+	LD	B,HB_DIOSEEK	; HBIOS Func: Disk Seek
+	CALL	HBX_INVOKE	; Do it
+	POP	BC		; Recover function in B
+	OR	A		; Error?
+	JR	NZ,HBIOE	; ..jump if so
+	LD	A,(HBUNIT)	; HBIOS disk unit
+	LD	C,A
+	LD	HL,(HB_DSKBUF)	; Buffer address in HBIOS bank
+	LD	A,(HB_BNKBIOS)	; HBIOS bank id
+	LD	D,A
+	LD	E,1		; One sector
+	CALL	HBX_INVOKE	; Do it
+	OR	A		; Error?
+	RET	Z		; ..done if not
+
+HBIOE:	XOR	A
+	LD	(HSTACT),A	; Host buffer is no longer valid
+	INC	A		; A := 1
+	LD	(ERFLAG),A	; Report error
+	RET			;  ..and return NZ
+
+;.....
+; Compute ALV size needed for DSM in HL.  Returns HL := (DSM / 8) + 1
+
+ALVNEED: LD	B,3
+ALVN1:	SRL	H
+	RR	L
+	DJNZ	ALVN1
+	INC	HL
+	RET
+
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; DSKBLD - (Re)build the ALV/CSV buffers for all drives in DPHTBL.
+;
+; For each drive in DPHTBL, the HBIOS disk unit is checked to determine
+; the class of device (floppy, memory disk, or hard disk).  The driver ID
+; and drive type in the slot are set and ALV/CSV buffers large enough for
+; any media the device may contain are allocated between DBBASE and DBLIM.
+; Drives that are not assigned, refer to an invalid unit, or do not fit in
+; the buffer space are removed from DPHTBL.  The media ID of every slot is
+; cleared so the media is checked again at the next login, the host buffer
+; is invalidated, and the drive vector in the Z3 ENV is updated.
+;
+; Any pending host buffer write must be flushed (e.g. BDOS Reset Disk
+; System) before calling this, and a warm boot should follow it.
+;
+; Exit : A = Number of drives removed because they did not fit or were
+;	     invalid.  Z if none.
+; Uses : AF,BC,DE,HL
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+	  IF  BANKED
+	CSEG
+DSKBLD:	CALL	BIOSTK
+	CALL	GOSYSB
+	JP	BDSKBLD
+	COMMON	/BANK2/
+	  ELSE
+DSKBLD:
+	  ENDIF		; BANKED
+
+BDSKBLD: XOR	A
+	LD	(HSTACT),A	; Host buffer no longer valid
+	LD	(HSTWRT),A	; ... and nothing pending
+	LD	(UNACNT),A	; No unallocated record sequence
+	LD	(DBDROP),A	; No drives removed yet
+	LD	HL,(DBBASE)	; Start allocating at the base
+	LD	(DBTOP),HL
+
+	; Loop through all drives
+	LD	HL,DPHTBL
+	LD	B,NDRVS
+DSKB1:	PUSH	BC
+	PUSH	HL
+	LD	E,(HL)
+	INC	HL
+	LD	D,(HL)		; DE := DPH
+	LD	A,D
+	OR	E		; Drive defined?
+	CALL	NZ,DBSLOT	; If so, set it up (NZ if removed)
+	POP	HL
+	JR	Z,DSKB2		; jump if OK
+	LD	(HL),0		; else remove drive from DPHTBL
+	INC	HL
+	LD	(HL),0
+	DEC	HL
+	LD	A,(DBDROP)	; Count drops
+	INC	A
+	LD	(DBDROP),A
+DSKB2:	INC	HL		; Next DPHTBL entry
+	INC	HL
+	POP	BC
+	DJNZ	DSKB1
+
+	; Build the drive vector (bit 0 = A:) and save in the ENV
+	LD	HL,DPHTBL+[NDRVS*2]-1 ; MSB of last DPHTBL entry
+	LD	B,NDRVS
+	LD	DE,0
+DSKB3:	LD	A,(HL)
+	DEC	HL
+	OR	(HL)		; Drive defined?
+	DEC	HL
+	ADD	A,0FFH		; CY set if so
+	RL	E		; Rotate into vector
+	RL	D
+	DJNZ	DSKB3
+	LD	HL,(ENVADR)	; Point to ENV
+	LD	BC,34H		; Offset of drive vector in ENV
+	ADD	HL,BC
+	LD	(HL),E		; Save it
+	INC	HL
+	LD	(HL),D
+
+	LD	A,(DBDROP)	; Return count of drives removed
+	OR	A
+	RET
+
+;.....
+; Set up one drive slot.  Enter with DE = DPH.  Returns Z if OK, or NZ
+; if the drive is not usable and should be removed from DPHTBL.
+
+DBSLOT:	LD	(HBDPH),DE	; Save DPH
+	XOR	A		; Assume fixed disk drive type (FIXDSK)
+	LD	(DBTYPE),A
+	LD	HL,XD_MEDIA
+	ADD	HL,DE
+	LD	(HL),0		; Force media check at next login
+	EX	DE,HL
+	DEC	HL		; Point to HBIOS unit (XD_UNIT)
+	LD	A,(HL)
+	CP	0FFH		; Assigned?
+	JP	Z,DBNO		; ..remove if not
+	LD	C,A		; HBIOS unit to C
+	LD	B,HB_DIODEV	; HBIOS Func: Device Info
+	CALL	HBX_INVOKE	; Do it, C=attr, D=type, E=phys unit
+	OR	A		; Error?
+	JP	NZ,DBNO		; ..remove if so
+
+	BIT	7,C		; Floppy?
+	JR	NZ,DBFLP	; ..jump if so
+	LD	A,D		; Device type
+	CP	HB_DEVMD	; Memory disk?
+	JR	Z,DBMD		; ..jump if so
+	LD	HL,HDALV	; Hard disk ALV size
+	LD	BC,2*256+0	; Driver ID 2, no CSV
+	JR	DBALOC
+
+; Floppy: build the B/P drive type byte from the HBIOS device attributes
+; (C bits 5-3 = form factor 0=8", 1=5.25", 2=3.5"; bit 2 = double sided;
+; bits 1-0 = density 1=DD, 2=HD, 3=ED).
+
+DBFLP:	LD	A,C
+	AND	00111000B	; Form factor
+	RRCA
+	RRCA
+	RRCA
+	INC	A		; B/P drive size: 1=8", 2=5.25", 3=3.5"
+	CP	DSK3+1		; Known form factor?
+	JR	C,DBFLP1	; ..jump if so
+	LD	A,DSK3		; Else treat as 3.5"
+DBFLP1:	BIT	2,C		; Double sided?
+	JR	Z,DBFLP2	; ..jump if not
+	OR	00001000B	; Else set double sided bit
+DBFLP2:	OR	00100000B	; Drive motor control
+	LD	B,A		; Save type
+	LD	A,C
+	AND	00000011B	; Density
+	CP	2		; HD or ED?
+	LD	A,B
+	JR	NC,DBFLP3	; ..jump if so (high speed)
+	AND	00000111B	; Drive size
+	CP	DSK8		; 8" drive?
+	LD	A,B
+	JR	NZ,DBFLP4	; ..jump if not
+DBFLP3:	OR	01000000B	; Set high speed (8" / HD) bit
+DBFLP4:	LD	(DBTYPE),A	; Save drive type
+	LD	HL,FDALV	; Floppy ALV size
+	LD	BC,1*256+FDCSV	; Driver ID 1, CSV size
+	JR	DBALOC
+
+; RAM/ROM Disk: drive type byte default is OK, just determine the
+; ALV size required.
+
+DBMD:	LD	HL,DPBRAM+5	; Memory unit 0 is the RAM disk
+	LD	A,E		; Physical unit
+	OR	A
+	JR	Z,DBMD1
+	LD	HL,DPBROM+5	; Else it is the ROM disk
+DBMD1:	LD	A,(HL)
+	INC	HL
+	LD	H,(HL)
+	LD	L,A		; HL := DSM
+	CALL	ALVNEED		; HL := ALV size
+	LD	BC,3*256+0	; Driver ID 3, no CSV
+
+; Allocate buffers.  HL = ALV size, B = Driver ID, C = CSV size
+
+DBALOC:	LD	(DBALVZ),HL	; Save ALV size
+	LD	A,C
+	LD	(DBCSVZ),A	;  and CSV size
+	LD	DE,(DBTOP)	; Current top
+	ADD	HL,DE		; Add ALV size
+	JR	C,DBNO		; ..remove on overflow
+	LD	E,C		; Add CSV size
+	LD	D,0
+	ADD	HL,DE
+	JR	C,DBNO		; ..remove on overflow
+	EX	DE,HL		; DE := new top
+	LD	HL,(DBLIM)	; Space available?
+	OR	A
+	SBC	HL,DE
+	JR	C,DBNO		; ..remove if it does not fit
+	PUSH	DE		; Save new top
+
+	LD	HL,(HBDPH)
+	DEC	HL
+	DEC	HL		; Point to driver ID (XD_DRVR)
+	LD	(HL),B		; Save it
+	DEC	HL		; Point to drive type (XD_TYPE)
+	LD	A,(DBTYPE)	; Drive type
+	LD	(HL),A		; Save it
+
+	LD	HL,(DBTOP)	; ALV address
+	LD	DE,(DBALVZ)
+	ADD	HL,DE		; HL := CSV address
+	LD	A,(DBCSVZ)
+	OR	A		; CSV needed?
+	JR	NZ,DBAL2
+	LD	H,A		; If not, CSV pointer is zero
+	LD	L,A
+DBAL2:	EX	DE,HL		; DE := CSV address
+	LD	HL,(HBDPH)
+	LD	BC,DPH_CSV
+	ADD	HL,BC		; Point to CSV pointer
+	LD	(HL),E		; Save CSV pointer
+	INC	HL
+	LD	(HL),D
+	INC	HL		; Point to ALV pointer
+	LD	DE,(DBTOP)
+	LD	(HL),E		; Save ALV pointer
+	INC	HL
+	LD	(HL),D
+	LD	BC,XD_ALVSZ-DPH_ALV-1
+	ADD	HL,BC		; Point to ALV size
+	LD	DE,(DBALVZ)
+	LD	(HL),E		; Save ALV size
+	INC	HL
+	LD	(HL),D
+	INC	HL		; Point to CSV size
+	LD	A,(DBCSVZ)
+	LD	(HL),A		; Save CSV size
+
+	POP	HL		; Recover new top
+	LD	(DBTOP),HL	;  and save it
+	XOR	A		; Signal OK (Z)
+	RET
+
+DBNO:	LD	HL,(HBDPH)	; Mark slot as not assigned
+	DEC	HL
+	LD	(HL),0FFH
+	OR	0FFH		; Signal removed (NZ)
+	RET
+
+;.....
+; Routine to Add A to HL (Must be in Common Memory)
+
+	CSEG
+
+ADDAHL:	ADD	A,L		; Add A to LSB
+	LD	L,A
+	RET	NC		; Exit if no H adjustment
+	INC	H		; Else had Carry, so add 1 to MSB
+	RET			; And exit
+
+;======================== RAM Storage Area ==============================
+
+	  IF  BANKED
+	COMMON	/B2RAM/
+	  ELSE
+	DSEG
+	  ENDIF
+
+DBBASE:	DEFS	2		; Start of ALV/CSV buffer space
+DBLIM:	DEFS	2		; End of ALV/CSV buffer space
+DBTOP:	DEFS	2		; Next free byte of ALV/CSV buffer space
+DBALVZ:	DEFS	2		; Working ALV size
+DBCSVZ:	DEFS	1		; Working CSV size
+DBDROP:	DEFS	1		; Number of drives removed
+HBDPH:	DEFS	2		; Working DPH
+HBLBA:	DEFS	4		; Working LBA offset
+HBMID:	DEFS	1		; Working media ID
+HBUNIT:	DEFS	1		; Working HBIOS disk unit
+DBTYPE:	DEFS	1		; Working drive type byte
+
+;=========================== End of HBDSK-WW ==============================

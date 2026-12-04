@@ -1,8 +1,12 @@
-;:::::::::::::::::::::::::::::::::::::::*****************************
-;   HBIOS - HBios Interface Routines	***** Hardware-Specific *****
-;					*****************************
-;	- Retro Brew -
-;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+;::::::::::::::::::::::::::::::::::::::::::::::::**************************
+; HBIOS Interface Routines			 **  Hardware Dependent  **
+; Retro-Brew Hardware with RomWBW HBIOS		 **************************
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+;
+; HBIOS function invocation constanants and memory management functions
+;
+; 1.0 - 03 Dec 26 - Initial release.				WW
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ;
 ; HBIOS Functions
 ;
@@ -10,6 +14,7 @@ HBF_ALLOC	EQU	0F6H		; HBIOS Func: ALLOCATE Heap Memory
 HBF_PEEK	EQU	0FAH		; HBIOS Func: Peek Byte
 HBF_POKE	EQU	0FBH		; HBIOS Func: Poke Byte
 HBF_SYSRES_INT	EQU	0F000H		; HBIOS Func: Internal Reset
+HBF_SYSVER	EQU	0F100H		; HBIOS Func: Get Version
 HBF_MEMINFO	EQU	0F8F1H		; HBIOS Func: Get Memory Info
 HBF_BNKINFO	EQU	0F8F2H		; HBIOS Func: Get Bank Info
 ;
@@ -19,7 +24,7 @@ HBX_INVOKE	EQU	0FFF0H
 HBX_BNKSEL	EQU	0FFF3H
 HBX_BNKCPY	EQU	0FFF6H
 HBX_BNKCALL	EQU	0FFF9H
-
+;
 HBX_CURBNK	EQU	0FFE0H
 HBX_INVBNK	EQU	0FFE1H
 HBX_SRCADR	EQU	0FFE2H
@@ -28,10 +33,22 @@ HBX_DSTADR	EQU	0FFE5H
 HBX_DSTBNK	EQU	0FFE7H
 HBX_CPYLEN	EQU	0FFE8H
 ;
-; HBIOS disk commands
+; HBIOS Disk Functions
 ;
-HB_DIOREAD	EQU	13H
-HB_DIOWRITE	EQU	14H
+HB_DIOSEEK	EQU	12H		; Disk Seek
+HB_DIOREAD	EQU	13H		; Disk Read
+HB_DIOWRITE	EQU	14H		; Disk Write
+HB_DIODEV	EQU	17H		; Disk Device Info
+HB_DIOMED	EQU	18H		; Disk Media Info
+HB_EXTSLICE	EQU	0E0H		; Slice Calculation
+HBF_DIOCNT	EQU	0F810H		; HBIOS Func: Get Disk Unit Count
+HBF_BOOTINFO	EQU	0F8E0H		; HBIOS Func: Get Boot Info
+HB_DEVMD	EQU	00H		; Device type: Memory Disk (RAM/ROM)
+;
+; HBIOS control block offsets
+;
+HCB_RAMDBNKS	EQU	01DDH		; HCB: RAM disk bank count
+HCB_ROMDBNKS	EQU	01DFH		; HCB: ROM disk bank count
 
 	CSEG
 
@@ -56,6 +73,8 @@ HB_DIOWRITE	EQU	14H
 ; is (80h + RAM banks).  See romwbw.lib.  We update the requested
 ; bank id for this initial call to make it the proper absolute
 ; HBIOS bank id.
+;
+; Yes, I know this is messy.  Sorry.
 ;
 ; See romwbw.lib for additional RAM bank layout information.
 
