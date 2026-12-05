@@ -46,7 +46,7 @@ ZXM_PIXEL_Y	.EQU	XOS_BASE+26
 ZXM_UART	.EQU	XOS_BASE+28
 ZXM_FEATURE	.EQU	XOS_BASE+30
 
-; See: https:;github.com/XarkLabs/Xosera/blob/master/REFERENCE.md
+; See: https://github.com/XarkLabs/Xosera/blob/master/REFERENCE.md
 
 ; Xosera XR Memory Regions (size in 16-bit words)
 XR_CONFIG_REGS	.EQU	$0000	; (R/W) 0x0000-0x0007 8 config/ctrl registers
@@ -140,6 +140,7 @@ ORG_XOS	.EQU	$
 ;
 	.DW	SIZ_XOS			; MODULE SIZE
 	.DW	XOS_INITPHASE		; ADR OF INIT PHASE HANDLER
+	.DB	01H			; MODULE INFO BYTE
 ;
 XOS_INITPHASE:
 	; INIT PHASE HANDLER, A=PHASE
