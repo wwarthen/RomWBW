@@ -157,3 +157,4 @@ creation.
 |             |         | updated to latest SDCC (v4.3)                               |
 |  6-May-2024 | v1.1.0  | improve floppy format boot record                           |
 | 27-Aug-2025 | v1.2.0  | update location of RomWBW IDENT pointer                     |
+|  5-Dec-2026 | v1.3.0  | upgraded to FsFat R0.16                                     |
