@@ -37,6 +37,8 @@ CBOOT:
 	LD	SP,80H		; Set stack in Low memory
 	  ENDIF		; BANKED
 
+	CALL	HB_BNKFIX	; Set bank numbers (already done if loaded by LDSYS)
+
 	LD	HL,(IOBYT)	; Get IOBYTE, Default Drive & User
 	LD	(3),HL		;   Set values in TPA bank
 
@@ -235,7 +237,7 @@ BLKMV:	POP	BC		; And number of bytes to move
 	; save it for use later in disk access.
 	LD	B,HBF_ALLOC	; HBIOS Func: ALLOCATE Heap Memory
 	LD	HL,512		; 1 Sector, 512 Bytes
-	CALL	HBX_INVOKE	; Do it
+	RST	08		; Do it
 	CALL	NZ,PANIC	; Handle error
 	LD	(HB_DSKBUF),HL	; Record the buffer address
 
@@ -262,8 +264,7 @@ BLKMV:	POP	BC		; And number of bytes to move
 	  ENDIF
 	LD	(DBLIM),HL
 	CALL	DRVMAP		; Assign drive letters
-	CALL	BDSKBLD		; Allocate buffers, A = drives not fitting
-	LD	(HISAV),A	;  save for message below
+	CALL	BDSKBLD		; Allocate buffers, drop unassigned drives
 
 ; Sign on the system
 
@@ -305,196 +306,273 @@ BLKMV:	POP	BC		; And number of bytes to move
 	DEFB	CR,LF+80H
 
 	CALL	DMPRT		; Show drive assignments
-	LD	A,(HISAV)	; Any drives dropped for lack of space?
-	OR	A
-	JR	Z,CBOOTX	; ..jump if not
 	CALL	PRINT
-	DEFB	CR,LF,7,'++ Buffer space exceeded, drives dropped +','+'+80H
-CBOOTX:	CALL	PRINT
 	DEFB	CR,LF+80H
 
 	EI		; Turn Interrupts back on
 	RET		; ..and return
 
 ;.....
+; HBIOS Initialization
+
+HB_INIT:
+	  IF HB_DEBUG AND FALSE
+	CALL	PRTSTRD
+	DEFB	'[HB_INIT]',CR,LF,'$'
+	  ENDIF
+
+	LD	BC,HBF_SYSRES_INT	; HB Func: Internal Reset
+	RST	08			; Do it
+
+	  IF HB_DEBUG
+
+	CALL 	NEWLINE2
+	LD	DE,HB_STR_TAG
+	CALL	WRITESTR
+
+	LD	DE,HB_STR_CSEG
+	CALL	WRITESTR
+	LD	BC,ORG_CSEG
+	CALL	PRTHEXWORD
+	LD	DE,HB_STR_DSEG
+	CALL	WRITESTR
+	LD	BC,ORG_DSEG
+	CALL	PRTHEXWORD
+	
+	    IF BANKED
+	LD	DE,HB_STR_BANK2
+	CALL	WRITESTR
+	LD	BC,ORG_BANK2
+	CALL	PRTHEXWORD
+	LD	DE,HB_STR_B2RAM
+	CALL	WRITESTR
+	LD	BC,ORG_B2RAM
+	CALL	PRTHEXWORD
+	LD	DE,HB_STR_RESVD
+	CALL	WRITESTR
+	LD	BC,ORG_RESVD
+	CALL	PRTHEXWORD
+	    ENDIF		;BANKED
+	
+	CALL	NEWLINE
+	
+	  ENDIF ; [HB_DEBUG]
+
+	; Put the HBIOS version in the page zero stamp (see WBOOT-WW.Z80)
+	LD	BC,HBF_SYSVER	; HBIOS Func: Get Version
+	RST	08		; D := major/minor, E := update/patch
+	LD	A,D
+	LD	(STPVER),A
+	LD	A,E
+	LD	(STPVER+1),A
+
+	; Update RAM and ROM DPB for true RAM/ROM disk sizes (from HCB)
+	LD	BC,HBF_BNKINFO	; HBIOS Func: Get Bank Info
+	RST	08		; D := BIOS bank
+	PUSH	DE
+	LD	HL,HCB_ROMDBNKS	; ROM disk bank count in HCB
+	LD	IX,DPBROM+4	; EXM byte of ROM DPB
+	CALL	HB_FIXMD
+	POP	DE
+	LD	HL,HCB_RAMDBNKS	; RAM disk bank count in HCB
+	LD	IX,DPBRAM+4	; EXM byte of RAM DPB
+HB_FIXMD:
+	LD	B,HBF_PEEK	; HBIOS Func: Peek, D = bank
+	RST	08		; E := bank count
+	LD	A,E
+	PUSH	IX
+	POP	HL
+HB_FIXDPB:
+	CP	17		; <= 16 banks = <= 256 blocks
+	LD	E,0		; Init EXM value to zero
+	RL	E		; Put CF in E
+	LD	(HL),E		; Save EXM
+	LD	D,0		; Init blk cnt to bank cnt
+	LD	E,A		; "
+	LD	B,4		; Multiply by 4
+HB_FIXDPB1:
+	SLA	E		; ... to convert to
+	RL	D		; ... 2K block cnt
+	DJNZ	HB_FIXDPB1	; Loop
+	DEC	DE		; Convert to blk cnt - 1
+	INC	HL		; Point to LSB of DSM
+	LD	(HL),E		; Save LSB
+	INC	HL		; Point to MSB of DSM
+	LD	(HL),D		; Save it
+	RET
+
+	IF HB_DEBUG
+
+HB_STR_TAG:	DB	"HBIOS: $"
+HB_STR_CSEG:	DB	"CSEG=$"
+HB_STR_DSEG:	DB	", DSEG=$"
+HB_STR_BANK2:	DB	", BANK2=$"
+HB_STR_B2RAM:	DB	", B2RAM=$"
+HB_STR_RESVD:	DB	", RESVD=$"
+
+	ENDIF ; HB_DEBUG
+
+;.....
 ; Assign drive letters to HBIOS disk units and slices.  This follows the
 ; RomWBW CP/M 3 BIOS: the boot unit/slice is A:, then the remaining HBIOS
 ; disk units in unit order.  Hard disks get 8, 4 or 2 slices for 1, 2 or
 ; more hard disks.  Non-removable units that are offline are skipped.
+;
+; Drive N always uses drive slot N.  Every DPHTBL entry is pointed at its
+; slot here, and DSKBLD later removes the drives whose slot was not
+; assigned a unit (XD_UNIT = 0FFH).
 
-DRVMAP:	; Clear the DPH table
+DRVMAP:	; Point DPHTBL entry N at slot N, and mark all slots unassigned
 	LD	HL,DPHTBL
-	LD	B,NDRVS*2
-DMAP0:	LD	(HL),0
-	INC	HL
-	DJNZ	DMAP0
-
-	; Mark all slots unassigned
-	LD	HL,SLOTS-XD_LOCK+XD_UNIT
-	LD	DE,XD_SIZE
+	LD	DE,SLOTS-XD_LOCK	; DE := DPH of slot 0
 	LD	B,NDRVS
-DMAP1:	LD	(HL),0FFH
-	ADD	HL,DE
+DMAP1:	LD	(HL),E		; DPHTBL entry := DPH of slot
+	INC	HL
+	LD	(HL),D
+	INC	HL
+	DEC	DE		; Point to XD_UNIT (DPH-1)
+	LD	A,0FFH
+	LD	(DE),A		; Mark slot unassigned
+	PUSH	HL
+	LD	HL,XD_SIZE-XD_UNIT
+	ADD	HL,DE		; Advance to DPH of next slot
+	EX	DE,HL
+	POP	HL
 	DJNZ	DMAP1
 
-	; Get the boot slice (becomes A:)
-	XOR	A
-	LD	(DMIDX),A	; Start with A:
+	; Next drive letter to assign is A: (slot 0)
+	LD	HL,SLOTS-XD_LOCK+XD_UNIT
+	LD	(DMSLOT),HL
+	LD	A,NDRVS
+	LD	(DMLEFT),A
+
+	; Get the boot unit/slice (becomes A:)
 	LD	BC,HBF_BOOTINFO	; HBIOS Func: Get Boot Info
-	CALL	HBX_INVOKE	; D := boot unit, E := boot slice
+	RST	08		; D := boot unit, E := boot slice
 	LD	(BOOTSL),DE	; Save both
 
 	; Get the total count of HBIOS disk units
 	LD	BC,HBF_DIOCNT	; HBIOS Func: Disk Unit Count
-	CALL	HBX_INVOKE	; E := unit count
+	RST	08		; E := unit count
 	LD	A,E
 	OR	A		; Any disks?
 	RET	Z		; ..done if not
 
-	; Loop thru all disk units counting valid units (D)
-	; and valid hard disks (E)
+	; Build the list of usable units (DRVLST), counting the usable
+	; units (D) and the hard disks among them (E)
 	LD	B,A		; Loop counter
 	LD	C,0		; Unit
-	LD	HL,DRVLST	; List of usable units
-	LD	DE,0		; D := units in list, E := hard disks
+	LD	HL,DRVLST
+	LD	DE,0
 DMAP2:	PUSH	BC
-	CALL	DMAP3		; Check unit
+	CALL	DMCHK		; Add unit to list if usable
 	POP	BC
 	INC	C
 	DJNZ	DMAP2
 	LD	A,D
 	LD	(DRVLSC),A	; Save count of units in list
-	JR	DMAP4
 
-	; Assess a disk unit, count if valid and active, then
-	; also count as hard disk if so.
-DMAP3:	PUSH	DE
+	; Slices per hard disk, 1HD -> 8, 2HD -> 4, 3+HD -> 2
+	LD	A,8		; 8 slices per hard disk
+	DEC	E
+	JR	Z,DMAP3
+	RRCA			; 4 slices per hard disk
+	DEC	E
+	JR	Z,DMAP3
+	RRCA			; 2 slices per hard disk
+DMAP3:	LD	(HDSPV),A	; Save slices per hard disk
+
+	; Always assign boot slice to A:
+	LD	DE,(BOOTSL)	; Boot unit/slice
+	CALL	DMASGN		; Assign to drive A:
+
+	; Assign drive letters to the slices of each unit in the list
+	LD	A,(DRVLSC)
+	OR	A
+	RET	Z
+	LD	B,A		; Loop counter
+	LD	HL,DRVLST
+DMAP4:	PUSH	BC
+	PUSH	HL
+	LD	A,(HL)		; List entry
+	AND	7FH		; Strip hard disk flag
+	LD	D,A		; D := unit
+	LD	E,0		; E := slice
+	LD	B,1		; One slice if not a hard disk
+	BIT	7,(HL)		; Hard disk?
+	JR	Z,DMAP5		; ..skip if not
+	LD	A,(HDSPV)	; Else use slices per hard disk
+	LD	B,A
+DMAP5:	LD	HL,(BOOTSL)	; H := boot unit, L := boot slice
+	OR	A
+	SBC	HL,DE		; Boot unit/slice?
+	CALL	NZ,DMASGN	; ..assign if not (already A:)
+	INC	E		; Next slice
+	DJNZ	DMAP5
+	POP	HL
+	INC	HL		; Next unit in list
+	POP	BC
+	DJNZ	DMAP4
+	RET
+
+; Check HBIOS disk unit C.  If it is usable, add it to the list at HL
+; (bit 7 set if a hard disk) and count it in D (and in E if a hard
+; disk).  Removable units are always usable, others only if online.
+; Uses AF,B.
+
+DMCHK:	PUSH	DE
 	PUSH	HL
 	PUSH	BC
-	LD	B,HB_DIODEV	; HBIOS Func: Device Info
-	CALL	HBX_INVOKE	; C := attributes
+	LD	B,HBF_DIODEV	; HBIOS Func: Device Info
+	RST	08		; C := attributes
 	LD	A,C
 	POP	BC
 	POP	HL
 	POP	DE
 
-	LD	B,A		; Attributes to B
+	LD	B,A		; B := attributes
 	BIT	6,B		; Removable?
-	JR	NZ,DMAP3A	; ..skip media check if so
+	JR	NZ,DMCHK1	; ..skip media check if so
 
 	PUSH	DE
 	PUSH	HL
 	PUSH	BC
-	LD	B,HB_DIOMED	; HBIOS Func: Media Info
+	LD	B,HBF_DIOMED	; HBIOS Func: Media Info
 	LD	E,1		; Perform media discovery
-	CALL	HBX_INVOKE
+	RST	08
 	OR	A		; Online?
 	POP	BC
 	POP	HL
 	POP	DE
 	RET	NZ		; ..skip unit if not
 
-DMAP3A:	LD	(HL),C		; Add unit to list
+DMCHK1:	INC	D		; Count usable unit
+	LD	A,C		; A := unit
+	BIT	5,B		; High capacity (hard disk)?
+	JR	Z,DMCHK2	; ..skip if not
+	INC	E		; Count hard disk
+	OR	80H		; ..and flag it in the list
+DMCHK2:	LD	(HL),A		; Add unit to list
 	INC	HL
-	INC	D		; Count disk
-	BIT	5,B		; High capacity?
-	RET	Z		; ..done if not
-	INC	E		; Count hard disks
 	RET
 
-DMAP4:	; Derive number of slices per hard disk to assign
-	LD	A,E		; Hard disk count
-	LD	E,8		; 1 hard disk: 8 slices
+; Assign unit D, slice E to the next drive letter (drive slot), if any
+; are left.  Preserves BC,DE.
+
+DMASGN:	LD	A,(DMLEFT)
+	OR	A		; Any drive letters left?
+	RET	Z		; ..ignore if not
 	DEC	A
-	JR	Z,DMAP5
-	LD	E,4		; 2 hard disks: 4 slices
-	DEC	A
-	JR	Z,DMAP5
-	LD	E,2		; Else 2 slices
-DMAP5:	LD	A,E
-	LD	(HDSPV),A	; Save slices per hard disk
-
-	; Always assign boot slice to A:
-	LD	DE,(BOOTSL)	; Boot unit/slice
-	CALL	DMASGN		; Assign to drive A:
-
-	; Loop thru list of valid disk units
-	LD	A,(DRVLSC)
-	OR	A
-	RET	Z
-	LD	B,A
-	LD	HL,DRVLST
-DMAP6:	PUSH	BC
-	PUSH	HL
-	LD	C,(HL)		; Unit into C
-	PUSH	BC		; Save loop control
-	LD	B,HB_DIODEV	; HBIOS Func: Device Info
-	CALL	HBX_INVOKE	; C := attributes
-	LD	A,C		; Put attributes in A
-	POP	BC		; Recover loop control
-	LD	D,C		; D := unit
-	LD	E,0		; E := slice
-	LD	B,1		; Assume one slice for this unit for now
-	BIT	5,A		; High capacity?
-	JR	Z,DMAP7		; If not, skip ahead
-	LD	A,(HDSPV)	; Else use slices per hard disk
-	LD	B,A
-DMAP7:	LD	HL,(BOOTSL)	; H := boot unit, L := boot slice
-	LD	A,H
-	CP	D		; Boot unit?
-	JR	NZ,DMAP8
-	LD	A,L
-	CP	E		; Boot slice?
-	JR	Z,DMAP9		; If boot slice, skip, already A:
-DMAP8:	CALL	DMASGN		; Assign next drive
-DMAP9:	INC	E		; Next slice
-	DJNZ	DMAP7
-	POP	HL
-	INC	HL		; Next unit in list
-	POP	BC
-	DJNZ	DMAP6
-	RET
-
-; Assign the next drive letter using unit D, slice E.
-; Preserves BC,DE,HL.
-
-DMASGN:	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-
-	; Guard against exceeding max drive letters
-	LD	A,(DMIDX)	; Get current drive index
-	CP	NDRVS		; Any letters left?
-	JR	Z,DMASGX	; ... and ignore if not
-
-	INC	A		; Bump the index
-	LD	(DMIDX),A	; ... and save it
-
-	; Point to next drive slot to assign
-	LD	HL,SLOTS-XD_LOCK-XD_SIZE	; DPH of drive slot (A)
-	LD	BC,XD_SIZE
-DMASG1:	ADD	HL,BC
-	DEC	A
-	JR	NZ,DMASG1
-
-	; Update the drive structure (see dph-ww.lib)
-	PUSH	HL		; Save DPH
-	DEC	HL		; XD_UNIT
-	LD	(HL),D		; Assign unit field
+	LD	(DMLEFT),A
+	PUSH	BC
+	LD	HL,(DMSLOT)	; HL := XD_UNIT of next slot
+	LD	(HL),D		; Set unit
 	LD	BC,XD_SLICE-XD_UNIT
-	ADD	HL,BC		; XD_SLICE
-	LD	(HL),E		; Assign slice field
-	POP	DE		; DE := DPH
-	LD	A,(DMIDX)	; Get drive index
-	DEC	A		; Back to value at start
-	ADD	A,A		; Double it for word offset
-	LD	HL,DPHTBL	; Point to start of table
-	CALL	ADDAHL		; Point HL to our table entry
-	LD	(HL),E		; Save the drive slot pointer
-	INC	HL
-	LD	(HL),D
-DMASGX:	POP	HL
-	POP	DE
+	ADD	HL,BC
+	LD	(HL),E		; Set slice
+	LD	BC,XD_SIZE-[XD_SLICE-XD_UNIT]
+	ADD	HL,BC		; Advance to XD_UNIT of following slot
+	LD	(DMSLOT),HL
 	POP	BC
 	RET
 
@@ -540,35 +618,29 @@ DMPR9:	POP	HL
 	DJNZ	DMPR1		; Loop thru all
 	RET
 
-; Print A in decimal
+; Print A in decimal, leading zeros suppressed.  Based on the 8080
+; routine by Bill Gates: each level divides by 10 and recurses on the
+; quotient, so the digits are printed most significant first.
+; Uses AF, BC, DE, HL.
 
-PDEC:	LD	E,0		; No digits printed yet
-	LD	B,100
-	CALL	PDIG
-	LD	B,10
-	CALL	PDIG
-	LD	E,B		; Always print last digit
-	LD	B,1
-PDIG:	LD	C,'0'-1
-PDIG1:	INC	C
-	SUB	B
-	JR	NC,PDIG1
-	ADD	A,B		; A := remainder
-	PUSH	AF
-	LD	A,C
-	CP	'0'		; Zero digit?
-	JR	NZ,PDIG2
-	INC	E
-	DEC	E		; Leading zero?
-	JR	Z,PDIG3		; ..skip it if so
-PDIG2:	LD	E,1		; Digits now printed
-	PUSH	BC
-	PUSH	DE
-	CALL	CONOUT
-	POP	DE
-	POP	BC
-PDIG3:	POP	AF
-	RET
+PDEC:	LD	L,A		; HL := value to print
+	LD	H,0
+	LD	BC,-10		; Divide by 10
+PDEC1:	LD	D,B		; DE := -1 (quotient count)
+	LD	E,B
+PDEC2:	ADD	HL,BC		; Subtract 10
+	INC	DE		; ..count it
+	JR	C,PDEC2		; ..until result < 0
+	PUSH	HL		; Save L = remainder - 10
+	EX	DE,HL		; HL := quotient
+	LD	A,H
+	OR	L		; Quotient zero?
+	CALL	NZ,PDEC1	; ..if not, print higher digits first
+	LD	A,'0'+10	; ASCII offset, plus the extra 10
+	POP	BC		; C := remainder - 10
+	ADD	A,C		; A := ASCII digit
+	LD	C,A
+	JP	CONOUT		; Print it and return
 ;.....
 ; Offset to and get ENV Address and respective element size
 
@@ -582,106 +654,6 @@ CALCOF:	ADD	HL,DE		; Add offset to Base ENV Addr
 	LD	L,C		; Ptr to Segment now in HL
 	RET			;   return to caller
 	
-;.....
-; HBIOS Initialization
-
-HB_INIT:
-	  IF HB_DEBUG AND FALSE
-	CALL	PRTSTRD
-	DEFB	'[HB_INIT]',CR,LF,'$'
-	  ENDIF
-
-	LD	BC,HBF_SYSRES_INT	; HB Func: Internal Reset
-	CALL	HBX_INVOKE		; Do it
-
-	  IF HB_DEBUG
-
-	CALL 	NEWLINE2
-	LD	DE,HB_STR_TAG
-	CALL	WRITESTR
-
-	LD	DE,HB_STR_CSEG
-	CALL	WRITESTR
-	LD	BC,ORG_CSEG
-	CALL	PRTHEXWORD
-	LD	DE,HB_STR_DSEG
-	CALL	WRITESTR
-	LD	BC,ORG_DSEG
-	CALL	PRTHEXWORD
-	
-	    IF BANKED
-	LD	DE,HB_STR_BANK2
-	CALL	WRITESTR
-	LD	BC,ORG_BANK2
-	CALL	PRTHEXWORD
-	LD	DE,HB_STR_B2RAM
-	CALL	WRITESTR
-	LD	BC,ORG_B2RAM
-	CALL	PRTHEXWORD
-	LD	DE,HB_STR_RESVD
-	CALL	WRITESTR
-	LD	BC,ORG_RESVD
-	CALL	PRTHEXWORD
-	    ENDIF		;BANKED
-	
-	CALL	NEWLINE
-	
-	  ENDIF ; [HB_DEBUG]
-
-	; Put the HBIOS version in the page zero stamp (see WBOOT-WW.Z80)
-	LD	BC,HBF_SYSVER	; HBIOS Func: Get Version
-	CALL	HBX_INVOKE	; D := major/minor, E := update/patch
-	LD	A,D
-	LD	(STPVER),A
-	LD	A,E
-	LD	(STPVER+1),A
-
-	; Update RAM and ROM DPB for true RAM/ROM disk sizes (from HCB)
-	LD	BC,HBF_BNKINFO	; HBIOS Func: Get Bank Info
-	CALL	HBX_INVOKE	; D := BIOS bank
-	PUSH	DE
-	LD	HL,HCB_ROMDBNKS	; ROM disk bank count in HCB
-	LD	IX,DPBROM+4	; EXM byte of ROM DPB
-	CALL	HB_FIXMD
-	POP	DE
-	LD	HL,HCB_RAMDBNKS	; RAM disk bank count in HCB
-	LD	IX,DPBRAM+4	; EXM byte of RAM DPB
-HB_FIXMD:
-	LD	B,HBF_PEEK	; HBIOS Func: Peek, D = bank
-	CALL	HBX_INVOKE	; E := bank count
-	LD	A,E
-	PUSH	IX
-	POP	HL
-HB_FIXDPB:
-	CP	17		; <= 16 banks = <= 256 blocks
-	LD	E,0		; Init EXM value to zero
-	RL	E		; Put CF in E
-	LD	(HL),E		; Save EXM
-	LD	D,0		; Init blk cnt to bank cnt
-	LD	E,A		; "
-	LD	B,4		; Multiply by 4
-HB_FIXDPB1:
-	SLA	E		; ... to convert to
-	RL	D		; ... 2K block cnt
-	DJNZ	HB_FIXDPB1	; Loop
-	DEC	DE		; Convert to blk cnt - 1
-	INC	HL		; Point to LSB of DSM
-	LD	(HL),E		; Save LSB
-	INC	HL		; Point to MSB of DSM
-	LD	(HL),D		; Save it
-	RET
-
-	IF HB_DEBUG
-
-HB_STR_TAG:	DB	"HBIOS: $"
-HB_STR_CSEG:	DB	"CSEG=$"
-HB_STR_DSEG:	DB	", DSEG=$"
-HB_STR_BANK2:	DB	", BANK2=$"
-HB_STR_B2RAM:	DB	", B2RAM=$"
-HB_STR_RESVD:	DB	", RESVD=$"
-
-	ENDIF ; HB_DEBUG
-
 ; Block Move Parameters
 
 BLOCK:	DEFW	PATH-CMDSET	; # to move
@@ -949,13 +921,14 @@ INITCS	EQU	BCODEE-CBOOT	; Size of Complete Init Code in DSEG
 	  ENDIF
 
 STKSAV:	DEFS	2		; Storage for Pointer while moving
-HISAV:	DEFS	1		; Number of drives dropped by DSKBLD
 BOOTSL:	DEFS	1		; Boot slice
 BOOTDU:	DEFS	1		; Boot unit (must follow BOOTSL)
-DMIDX:	DEFS	1		; Next drive letter to assign
+DMSLOT:	DEFS	2		; XD_UNIT of next drive slot to assign
+DMLEFT:	DEFS	1		; Number of drive letters left to assign
 HDSPV:	DEFS	1		; Slices per hard disk
 DRVLSC:	DEFS	1		; Number of units in DRVLST
-DRVLST:	DEFS	32		; List of usable HBIOS disk units
+DRVLST:	DEFS	16		; Usable HBIOS disk units (bit 7 = hard disk)
+				; (HBIOS supports at most 16 disk units)
 
 	  IF  FASTWB
 	DSEG

@@ -38,11 +38,13 @@ OPTF1:	DEFB	OPT1		; Option flags
 
 UABNK:	DEFB	BNKU		; Beginning of User Bank(s) if Banked System
 				;  (Ending Bank denoted by SYSBNK-1)
-TPABNK:	DEFB	BNK0		; TPA Bank Number if Banked System
-SYSBNK:	DEFB	BNK2		; Beginning of System Bank(s) if Banked System
+				; TPABNK, SYSBNK, RAMBNK and MAXBNK are set from
+				;  HBIOS at load time (HB_BNKFIX in HBIOS.Z80)
+TPABNK:	DEFB	0		; TPA Bank Number if Banked System
+SYSBNK:	DEFB	0		; Beginning of System Bank(s) if Banked System
 				;  (Ending Bank denoted by RAMBNK-1)
-RAMBNK:	DEFB	BNK3		; Base Bank Number for Ram Disk
-MAXBNK:	DEFB	BNKM		; Highest permissible Bank Number
+RAMBNK:	DEFB	0		; Base Bank Number for Ram Disk
+MAXBNK:	DEFB	0		; Highest permissible Bank Number
 HICOMM:	DEFB	80H		; Page address of start of high Common Memory
 DPBSZ:	DEFB	DPBSIZ		; Size of DPB
 NUMDPB:				; DPBs are always in Common RAM

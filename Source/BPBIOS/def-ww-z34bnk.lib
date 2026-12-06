@@ -55,11 +55,8 @@ BIOERM	EQU	yes		; Print BIOS error messages?
 
 ;++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ;
-; RomWBW HBIOS sets these values at runtime during startup.
+; The TPA, system and RAM disk bank numbers are set from HBIOS at
+; load time (HB_BNKFIX in HBIOS.Z80).
 ;
-BNK0	EQU	BID_USR		; First TPA Bank (switched in/out)	40000H
-BNK2	EQU	BID_SYS		; System Bank (BIOS, DOS, CPR)		50000H
 BNKU	EQU	00H		; User Area Bank			58000H
 				; (set to 0 to disable)
-BNK3	EQU	BID_BUF		; First Bank for RAM disk		60000H
-BNKM	EQU	BID_BUF		; Maximum Bank #			F8000H

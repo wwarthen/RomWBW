@@ -117,6 +117,7 @@ ALONE	EQU	FALSE		; Boot code equate
 	MACLIB	Z3BASE.LIB
 	    ENDIF
 	  ENDIF
+
 	PAGE
 ;* * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 ;  BIOS Entry Jump Table - This MUST be in Common Memory
@@ -181,6 +182,7 @@ CPR	EQU	BIOSJT-800H-0E00H
 DOS	EQU	BIOSJT-0E00H
 
 ; End of BIOS Jump Table
+
 	PAGE
 ;* * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 ;	Boot / Banked    Routine    Linkage
@@ -205,6 +207,7 @@ JBSTRN:	JP	SECTRN		; BIOS Sectran (common, no skew)
 	INCLUDE	BOOTROM.Z80	; Boot Routines
 	    ENDIF		; Inrom
 	  ENDIF			; Banked
+
 	PAGE
 ;* * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 ;	  C o n f i g u r a t i o n    A r e a
@@ -216,6 +219,7 @@ JBSTRN:	JP	SECTRN		; BIOS Sectran (common, no skew)
 				; << ****** Hardware Specific ****** >>
 				; << Enter Low level Byte I/O driver >>
 	INCLUDE	IIO-WW.Z80	; <<  routines in file IIO-xxxx.Z80  >>
+
 	PAGE
 ;* * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 ;		Cold   Start   Code 
@@ -251,6 +255,7 @@ HSTBUF	EQU	CBOOT
 	  IF  INITCS < 1024
 	DEFS	1024-(INITCS)	; Use a 1 k buffer
 	  ENDIF
+
 	PAGE
 ;* * * * * * * * * * * * * * * * * * * * * * * * * * * * * *
 ;		Disk   Data   Structures
@@ -377,7 +382,6 @@ DRVTBL:	LD	HL,DPHTBL	; Point to DPH table
 	INCLUDE	TIM-WW.Z80	; << This Driver is for HBIOS >>
 	PAGE
 
-
 				; << ****** Hardware Specific ****** >>
 				; <<   Enter Warm Boot routines in   >>
 	INCLUDE	WBOOT-WW.Z80	; <<          WBOOT-xx.Z80           >>
@@ -418,51 +422,14 @@ LIMIT	EQU	$-BIOSJT+INITCS
 	.printx ++++ BIOS exceeds (>4352) 2-Sector Boot Record ++++
 	PRINTX	%LIMIT
 	.printx
-	    ENDIF	;IF  MOVCPM AND LIMIT > 4352
-	  ENDIF		;MOVCPM AND LIMIT > 4480
+	    ENDIF	; IF  MOVCPM AND LIMIT > 4352
+	  ENDIF		; MOVCPM AND LIMIT > 4480
 
 NSECTS	EQU	($+INITCS-BIOSJT)/128+1
+
 	  IF  INROM
 	INCLUDE	BOOTRAM.Z80
-	  ENDIF		;INROM
-
-	  IF HB_DEBUG
-
-	CSEG
-XORG	DEFL	$
-	ORG	0
-ORG_CSEG	EQU	$
-	ORG	XORG
-
-	DSEG
-XORG	DEFL	$
-	ORG	0
-ORG_DSEG	EQU	$
-	ORG	XORG
-
-	    IF BANKED
-
-	COMMON	/BANK2/
-XORG	DEFL	$
-	ORG	0
-ORG_BANK2	EQU	$
-	ORG	XORG
-
-	COMMON	/B2RAM/
-XORG	DEFL	$
-	ORG	0
-ORG_B2RAM	EQU	$
-	ORG	XORG
-
-	COMMON	/RESVD/
-XORG	DEFL	$
-	ORG	0
-ORG_RESVD	EQU	$
-	ORG	XORG
-
-	    ENDIF ; BANKED
-	
-	  ENDIF ; HB_DEBUG
+	  ENDIF		; NROM
 
 	END
 

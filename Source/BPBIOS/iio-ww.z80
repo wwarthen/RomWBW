@@ -107,7 +107,7 @@ DEVTBL:	LD	HL,DEVCFG	; BYTE device table
 
 COM1IS:
 	LD	BC,0200H + HB_IODEV	; Func=$02 (IS), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	RET
 
 ;.....
@@ -116,7 +116,7 @@ COM1IS:
 
 COM1IN:
 	LD	BC,0000H + HB_IODEV	; Func=$00 (IN), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	LD	A,E
 	RET
 
@@ -125,7 +125,7 @@ COM1IN:
 
 COM1OS:
 	LD	BC,0300H + HB_IODEV	; Func=$03 (OS), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	RET
 
 ;.....
@@ -134,7 +134,7 @@ COM1OS:
 COM1OT:
 	LD	E,C		; Character to E
 	LD	BC,0100H + HB_IODEV	; Func=$01 (OT), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	RET
 
 	PAGE
@@ -148,7 +148,7 @@ COM1OT:
 
 COM2IS:
 	LD	BC,0200H + HB_IODEV + 1	; Func=$02 (IS), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	RET
 
 ;.....
@@ -157,7 +157,7 @@ COM2IS:
 
 COM2IN:
 	LD	BC,0000H + HB_IODEV + 1	; Func=$00 (IN), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	LD	A,E
 	RET
 
@@ -166,7 +166,7 @@ COM2IN:
 
 COM2OS:
 	LD	BC,0300H + HB_IODEV + 1	; Func=$03 (OS), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	RET
 
 ;.....
@@ -175,7 +175,7 @@ COM2OS:
 COM2OT:
 	LD	E,C		; Character to E
 	LD	BC,0100H + HB_IODEV + 1	; Func=$01 (OT), Device/Unit=HB_IODEV
-	CALL	HBX_INVOKE
+	RST	08
 	RET
 
 	PAGE

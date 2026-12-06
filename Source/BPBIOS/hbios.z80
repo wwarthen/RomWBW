@@ -5,6 +5,8 @@
 ;
 ; HBIOS function invocation constanants and memory management functions
 ;
+; 1.2 - 05 Dec 26 - Bank numbers set by HB_BNKFIX, SELMEM hook simplified	WW
+; 1.1 - 05 Dec 26 - HBIOS invoked via RST 08 throughout BPBIOS.	WW
 ; 1.0 - 03 Dec 26 - Initial release.				WW
 ;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ;
@@ -19,6 +21,11 @@ HBF_MEMINFO	EQU	0F8F1H		; HBIOS Func: Get Memory Info
 HBF_BNKINFO	EQU	0F8F2H		; HBIOS Func: Get Bank Info
 ;
 ; HBIOS Proxy Addresses
+;
+; BPBIOS invokes HBIOS with RST 08 rather than CALL HBX_INVOKE (saves
+; 2 bytes per call).  The RST 08 vector at 0008H is set up in the TPA
+; bank by ROMLDR (or the CP/M 2.2 CBIOS before LDSYS), and copied to
+; the system bank page zero at the start of CBOOT in banked builds.
 ;
 HBX_INVOKE	EQU	0FFF0H
 HBX_BNKSEL	EQU	0FFF3H
@@ -35,12 +42,12 @@ HBX_CPYLEN	EQU	0FFE8H
 ;
 ; HBIOS Disk Functions
 ;
-HB_DIOSEEK	EQU	12H		; Disk Seek
-HB_DIOREAD	EQU	13H		; Disk Read
-HB_DIOWRITE	EQU	14H		; Disk Write
-HB_DIODEV	EQU	17H		; Disk Device Info
-HB_DIOMED	EQU	18H		; Disk Media Info
-HB_EXTSLICE	EQU	0E0H		; Slice Calculation
+HBF_DIOSEEK	EQU	12H		; HBIOS Func: Disk Seek
+HBF_DIOREAD	EQU	13H		; HBIOS Func: Disk Read
+HBF_DIOWRITE	EQU	14H		; HBIOS Func: Disk Write
+HBF_DIODEV	EQU	17H		; HBIOS Func: Disk Device Info
+HBF_DIOMED	EQU	18H		; HBIOS Func: Disk Media Info
+HBF_EXTSLICE	EQU	0E0H		; HBIOS Func: Slice Calculation
 HBF_DIOCNT	EQU	0F810H		; HBIOS Func: Get Disk Unit Count
 HBF_BOOTINFO	EQU	0F8E0H		; HBIOS Func: Get Boot Info
 HB_DEVMD	EQU	00H		; Device type: Memory Disk (RAM/ROM)
@@ -54,70 +61,57 @@ HCB_ROMDBNKS	EQU	01DFH		; HCB: ROM disk bank count
 
 
 ;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
-;	Trap initial SELMEM call and fixup HBIOS bank ids.
-;  A = Bank
+; HB_BNKFIX - Set the BPBIOS bank numbers from HBIOS.
+;
+; The bank numbers depend on the amount of RAM, so they cannot be
+; built into the image (the values in the configuration area are only
+; placeholders).  The TPA bank is the HBIOS user bank, the system bank
+; is just below it, and RAMBNK/MAXBNK are one below that (reserved, not
+; used now that the RAM disk is accessed through HBIOS).
+;
+; This also points jump table entry 27 at the real SELMEM, so the
+; initial SELMEM hook below only runs once.  It is called from the
+; hook (when LDSYS loads the system) and again at the start of CBOOT.
+; Uses AF,BC,DE,HL.
 ;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 
-; LDSYS calls the SELMEM entry point of BIOSJT in order to
-; place memory contents in SYSBNK.  It does this prior to
-; calling CBOOT to start the system.  Since we need to adjust
-; the bank numbers on-the-fly at startup to adjust for
-; HBIOS actual RAM size, we intercept the initial HB_SELMEM
-; call here, make required changes, then update the
-; BIOSJT to point directly to the normal SELMEM routine for
-; all subsequent calls.
+HB_BNKFIX:
+	LD	BC,HBF_BNKINFO	; HBIOS Func: Get Bank Info
+	RST	08		; D := HBIOS bank, E := user (TPA) bank
+	LD	A,D
+	LD	(HB_BNKBIOS),A	; HBIOS bank (deblocker and disk driver)
+	LD	A,E
+	LD	(TPABNK),A	; TPA bank
+	DEC	A
+	LD	(SYSBNK),A	; System bank
+	DEC	A
+	LD	(RAMBNK),A	; RAM disk bank (reserved)
+	LD	(MAXBNK),A	; Highest bank
+	LD	HL,SELMEM	; Later SELMEM calls
+	LD	(BIOSJT+(27*3)+1),HL	; ..go to the real SELMEM
+	RET
+
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; HB_SELMEM - Initial SELMEM entry (jump table entry 27).
 ;
-; When called, the incoming bank id will be the original hard-coded
-; bank id prior to any adjustments.  These original bank id's are
-; coded to be an offset from the ending HBIOS RAM bank id which
-; is (80h + RAM banks).  See romwbw.lib.  We update the requested
-; bank id for this initial call to make it the proper absolute
-; HBIOS bank id.
-;
-; Yes, I know this is messy.  Sorry.
-;
-; See romwbw.lib for additional RAM bank layout information.
+; LDSYS loads the unbanked part of the new system, calls its SELMEM
+; with the TPA bank from the image, and then uses TPABNK/SYSBNK from
+; the image to move the banked parts into the system bank before it
+; cold boots.  That is before CBOOT runs, so the bank numbers are set
+; here, on the first SELMEM call.  The bank LDSYS asks for is the TPA
+; bank, so that is the bank selected.
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 
 HB_SELMEM:
 	PUSH	BC
 	PUSH	DE
 	PUSH	HL
-	
-	PUSH	AF		; Save incoming bank request
-	
-	  IF HB_DEBUG AND FALSE
-	CALL	PRTSTRD
-	DEFB	'[HB_SELMEM: $'
-	CALL	PRTHEXBYTE
-	CALL	PRTSTRD
-	DEFB	']',CR,LF,'$'
-	  ENDIF
-	
-	LD	BC,HBF_BNKINFO	; HBIOS BNKINFO function
-	CALL	HBX_INVOKE	; Do it, D=BIOS bank, E=USER (TPA) bank
-	LD	A,D		; BIOS bank
-	LD	(HB_BNKBIOS),A	; Save it for later (deblock & hard-ww)
-	LD	A,E		; USER (TPA) bank
-	LD	(TPABNK),A	; Update BP register
-	DEC	A		; SYS bank is one below USER
-	LD	(SYSBNK),A	; Update BP register
-	DEC	A		; HBIOS BUF bank is one more below
-	;LD	(UABNK),A	; Set BPBIOS USER bank
-	LD	(RAMBNK),A	; Update BP RAM disk bank register
-	LD	(MAXBNK),A	; Update ending bank register
-	
-	LD	HL,SELMEM	; Future SELMEM calls will
-	LD	(BIOSJT+(27*3)+1),HL	; ... go to real SELMEM
-	
-	POP	BC		; Recover requested bank to B
-	LD	A,(TPABNK)	; Get TPA bank
-	ADD	2		; Offset to ending RAM bank id
-	ADD	B		; Adjust for incoming request
-	
+	CALL	HB_BNKFIX	; Set bank numbers, install real SELMEM
 	POP	HL
 	POP	DE
 	POP	BC
-	JP	SELMEM		; Continue to normal SELMEM
+	LD	A,(TPABNK)	; Select the TPA bank
+	JP	SELMEM		; ..using the normal SELMEM
 	
 ;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ; Move Data - Possibly between banks.  This resembles CP/M 3, but
