@@ -1,6 +1,7 @@
 ;**************************************************************************
 ; DEBLOCK - Disk Deblocking Buffer Routines.  (Based on CP/M Example code)
 ;
+; 1.2 -  5 Dec 26 - Removed non-HBIOS host buffer code			WW
 ; 1.1 - 14 Jun 16 - eliminated unnecessary disk accessess		WW
 ; 1.0 -  3 Jul 92 - First General Release.				HFB
 ; 0.0 -  8 Jul 91 - Initial Test Release.				HFB
@@ -265,11 +266,9 @@ MATCH:	LD	A,(SECMSK)	; Get the sector mask
 
 ; HL now has relative host buffer address of seksec
 
-	  IF  HBIOS
-;
-; Modified to use HBIOS host buffer
-;
-	; HSTBUF is always in HBIOS bank where I/O is actually done
+; The host buffer is in the HBIOS bank (HB_DSKBUF), where the disk I/O
+; is done.  Copy the sector between it and the DMA buffer.
+
 	LD	A,(HB_BNKBIOS)	; HBIOS bank id
 	LD	C,A		; Set Read Source Bank
 	  IF  BANKED
@@ -303,46 +302,6 @@ OKBNKS:	CALL	HB_XMOVE	; Set source & destination banks
 
 RWMOVE:	
 	CALL	HB_MOVE		; Handle possible inter-bank move
-
-	  ELSE	; HBIOS
-
-	    IF  BANKED
-	      IF  INROM
-	LD	A,(TPABNK)	; If bank in ROM, HSTBUF is in TPA
-	LD	C,A
-	      ELSE
-	LD	A,(SYSBNK)	; If bank in RAM, HSTBUF is in System Bank
-	LD	C,A
-	      ENDIF	;INROM
-	LD	A,(DMABNK)	; Set Read Destination Bank
-	LD	B,A
-	LD	A,(READOP)	; Direction?
-	OR	A
-	JR	NZ,OKBNKS	; ..jump if read
-	LD	A,B		; Else reverse banks
-	LD	B,C
-	LD	C,A
-OKBNKS:	CALL	XMOVE		; Set source & destination banks
-	    ENDIF		;BANKED
-	LD	DE,HSTBUF	; Host buffer address
-	ADD	HL,DE		; Point to the sector
-	LD	DE,(DMAADR)	; User's buffer
-	LD	BC,128		; Number of bytes to transfer
-	LD	A,(READOP)	; Direction?
-	OR	A		; Set flags
-	JR	NZ,RWMOVE	; ..jump if Read
-
-; Must be Write.  Mark and change direction.
-
-	INC	A		; A = 1
-	LD	(HSTWRT),A	; Set write pending flag
-	EX	DE,HL		; Swap source and destination
-
-; Move the data
-
-RWMOVE:	CALL	MOVE		; Handle possible inter-bank move
-
-	  ENDIF	; HBIOS
 
 ; Data has been moved
 

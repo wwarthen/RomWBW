@@ -62,7 +62,7 @@ normal RomWBW drive mapping.
 
 - The ALV/CSV buffer space is limited (see Memory Layout below).  If
   the drives found at startup do not all fit, the drives that do not
-  fit are dropped and a warning is displayed during startup.  Likewise,
+  fit are left out (they do not appear in the startup drive list).
   ASSIGN reports any drives that do not fit and leaves them unassigned.
 
 - BPBIOS places a stamp in page zero at 40H at every warm boot, like
@@ -245,9 +245,9 @@ RAM disk, two hard disks, ten drives assigned: A: and D:-F: on Disk 2, B:
 RAM disk, C: ROM disk, G:-J: on Disk 3).
 
 Bank numbers are for a 512KB RAM system.  BPBIOS sets its bank registers
-at startup relative to the top RAM bank (see HB_SELMEM in hbios.z80), so
-with a different RAM size the numbers shift but the arrangement is the
-same.
+from the HBIOS user bank when the system is loaded (see HB_BNKFIX in
+hbios.z80), so with a different RAM size the numbers shift but the
+arrangement is the same.
 
 ### RAM Banks (All Variants)
 
@@ -289,12 +289,12 @@ Z3BASEF.LIB, which has no RCP and no Resident User Space.
 
 | Address   | Use |
 |-----------|-----|
-| 0100-B8FF | TPA (46.25K) |
-| B900-C0FF | CCP (ZCPR 3.3 / 3.4) |
-| C100-CEFF | ZSDOS 1.1 |
-| CF00-D920 | BIOS code (CSEG) |
-| D921-DE7E | BIOS data (DSEG), DIRBUF at DDB8 |
-| DE7F-EBFF | ALV/CSV buffers: 3457 bytes available, 2088 used (DE7F-E6A6) |
+| 0100-B9FF | TPA (46.5K) |
+| BA00-C1FF | CCP (ZCPR 3.3 / 3.4) |
+| C200-CFFF | ZSDOS 1.1 |
+| D000-DA1B | BIOS code (CSEG) |
+| DA1C-DF06 | BIOS data (DSEG), DIRBUF at DE3F |
+| DF07-EBFF | ALV/CSV buffers: 3321 bytes available, 2088 used (DF07-E72E) |
 | EC00-FFFF | Z3 segments and HBIOS proxy (above) |
 
 System bank (8D): 0000-003F page zero copy, 0100-08FF warm boot CCP cache.
@@ -306,9 +306,9 @@ System bank (8D): 0000-003F page zero copy, 0100-08FF warm boot CCP cache.
 | 0100-C0FF | TPA (48.25K) |
 | C100-C8FF | CCP (ZCPR 3.3 / 3.4) |
 | C900-D6FF | ZSDOS 1.1 |
-| D700-DE1A | BIOS common code |
-| DE1B-DF10 | BIOS common data, DIRBUF at DE1E (also the resident cold boot code) |
-| DF11-EBFF | ALV/CSV buffers: 3311 bytes available, 2088 used (DF11-E738) |
+| D700-DE2C | BIOS common code |
+| DE2D-DF1F | BIOS common data, DIRBUF at DE2D (also the resident cold boot code) |
+| DF20-EBFF | ALV/CSV buffers: 3296 bytes available, 2088 used (DF20-E747) |
 | EC00-FFFF | Z3 segments and HBIOS proxy (above) |
 
 System bank (8D):
@@ -317,9 +317,9 @@ System bank (8D):
 |-----------|-----|
 | 0000-003F | Page zero copy |
 | 0100-08FF | Warm boot CCP cache |
-| 0900-0D2C | Banked BIOS code (BANK2, 042DH) |
-| 0D2D-11A1 | Banked BIOS data (B2RAM, 0475H), includes cold boot code overlay |
-| 11A2-7FFF | Free |
+| 0900-0D0B | Banked BIOS code (BANK2, 040CH) |
+| 0D0C-113F | Banked BIOS data (B2RAM, 0434H), includes cold boot code overlay |
+| 1140-7FFF | Free |
 
 ### BP41BNK (Banked, ZSDOS 2)
 
@@ -331,9 +331,9 @@ ALV/CSV buffers are in the system bank.
 | D800-DFFF | CCP common part (ZCPR 4.1) |
 | E000-E97F | ZSDOS 2 common part (0980H) |
 | E980-EDFF | Unused, keeps BDOS space at 0E00H for compatibility (see notes) |
-| EE00-F51D | BIOS common code |
-| F51E-F612 | BIOS common data, DIRBUF at F51E |
-| F613-F6FF | Unused (alignment) |
+| EE00-F52C | BIOS common code |
+| F52D-F61F | BIOS common data, DIRBUF at F52D |
+| F620-F6FF | Unused (alignment) |
 | F700-FFFF | Z3 segments and HBIOS proxy (above, no RCP or user space) |
 
 System bank (8D):
@@ -344,9 +344,9 @@ System bank (8D):
 | 0100-08FF | Warm boot CCP cache |
 | 0900-157F | Banked CCP (0C80H) |
 | 1580-207F | Banked DOS (0B00H) |
-| 2080-24AC | Banked BIOS code (BANK2) |
-| 24AD-2921 | Banked BIOS data (B2RAM) |
-| 2922-7FFF | ALV/CSV buffers: about 22K available, 2088 used (2922-3149) |
+| 2080-248B | Banked BIOS code (BANK2, 040CH) |
+| 248C-28BF | Banked BIOS data (B2RAM, 0436H) |
+| 28C0-7FFF | ALV/CSV buffers: about 21.8K available, 2088 used (28C0-30E7) |
 
 ### Notes
 
@@ -356,7 +356,11 @@ System bank (8D):
   2088 bytes above are 8 hard disk slices (2048) plus the RAM disk (16)
   and ROM disk (24).  In the non-banked and ZSDOS 1 banked builds the
   space comes from HB_ALVSPC (romwbw.lib), plus a little extra from
-  BPBUILD rounding.
+  BPBUILD rounding the BIOS to a page (currently 121 bytes non-banked,
+  96 bytes ZSDOS 1 banked).
+- The ALV/CSV buffers start at BRAME, the 2-byte label at the end of
+  the BIOS data, which is where DSKBLD starts allocating.  The BIOS data
+  ranges above end just before BRAME.
 - Bank 8C is reserved for BPBIOS (RAMBNK/MAXBNK) but nothing uses it now
   that the RAM disk is accessed through HBIOS.
 - In BP41BNK, the common part of ZSDOS 2 is only 0980H, but the BIOS is

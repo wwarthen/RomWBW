@@ -45,8 +45,8 @@ HBSEL:	LD	HL,(SEKDPH)	; DPH of drive being selected
 	LD	BC,XD_SLICE-XD_UNIT
 	ADD	HL,BC		; Point to slice (XD_SLICE)
 	LD	E,(HL)		; E := slice
-	LD	B,HB_EXTSLICE	; HBIOS Func: Slice calculation
-	CALL	HBX_INVOKE	; Do it, B=attr, C=media, DE:HL=LBA
+	LD	B,HBF_EXTSLICE	; HBIOS Func: Slice calculation
+	RST	08		; Do it, B=attr, C=media, DE:HL=LBA
 	OR	A		; Error?
 	JP	NZ,SELERR	; ..select error if so
 	BIT	7,B		; Floppy device?
@@ -128,12 +128,12 @@ HBSEL2:	ADD	HL,DE
 ; Exit : A = 0, Z if OK, A <> 0, NZ if error (ERFLAG also set)
 ;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 
-HBRD:	LD	B,HB_DIOREAD	; HBIOS Func: Disk Read
+HBRD:	LD	B,HBF_DIOREAD	; HBIOS Func: Disk Read
 	JR	HBIO		; Continue in common code
 
 HBWR:	XOR	A		; Show no active writes pending
 	LD	(HSTWRT),A
-	LD	B,HB_DIOWRITE	; HBIOS Func: Disk Write
+	LD	B,HBF_DIOWRITE	; HBIOS Func: Disk Write
 
 HBIO:	PUSH	BC		; Save HBIOS function
 	LD	HL,(HSTDPH)	; DPH of host drive
@@ -186,8 +186,8 @@ HBIOC:	LD	HL,(HSTTRK)	; Track
 
 HBIO2:	LD	A,(HBUNIT)	; HBIOS disk unit
 	LD	C,A
-	LD	B,HB_DIOSEEK	; HBIOS Func: Disk Seek
-	CALL	HBX_INVOKE	; Do it
+	LD	B,HBF_DIOSEEK	; HBIOS Func: Disk Seek
+	RST	08		; Do it
 	POP	BC		; Recover function in B
 	OR	A		; Error?
 	JR	NZ,HBIOE	; ..jump if so
@@ -197,7 +197,7 @@ HBIO2:	LD	A,(HBUNIT)	; HBIOS disk unit
 	LD	A,(HB_BNKBIOS)	; HBIOS bank id
 	LD	D,A
 	LD	E,1		; One sector
-	CALL	HBX_INVOKE	; Do it
+	RST	08		; Do it
 	OR	A		; Error?
 	RET	Z		; ..done if not
 
@@ -319,8 +319,8 @@ DBSLOT:	LD	(HBDPH),DE	; Save DPH
 	CP	0FFH		; Assigned?
 	JP	Z,DBNO		; ..remove if not
 	LD	C,A		; HBIOS unit to C
-	LD	B,HB_DIODEV	; HBIOS Func: Device Info
-	CALL	HBX_INVOKE	; Do it, C=attr, D=type, E=phys unit
+	LD	B,HBF_DIODEV	; HBIOS Func: Device Info
+	RST	08		; Do it, C=attr, D=type, E=phys unit
 	OR	A		; Error?
 	JP	NZ,DBNO		; ..remove if so
 
