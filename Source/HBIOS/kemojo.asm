@@ -56,6 +56,7 @@ ORG_KMJ .EQU    $
 ;
         .DW     SIZ_KMJ                 ; MODULE SIZE
         .DW     KMJ_INITPHASE           ; ADR OF INIT PHASE HANDLER
+	.DB	01H			; MODULE INFO BYTE
 ;
 KMJ_INITPHASE:
         ; INIT PHASE HANDLER, A=PHASE

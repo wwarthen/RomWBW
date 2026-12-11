@@ -3,7 +3,7 @@
 ; CH375/376 USB/SD DRIVER
 ;==================================================================================================
 ;
-; https://www.wch-ic.com/
+; https://www.wch-ic.com/
 ;
 ; Thanks and credit to Alan Cox.  Much of this driver is based on
 ; his code in FUZIX (https://github.com/EtchedPixels/FUZIX).
@@ -85,8 +85,9 @@ CHSD1_DDB	.EQU	0		; DUMMY ENTRY
 ;
 ORG_CH	.EQU	$
 ;
-	.DW	SIZ_CH		; MODULE SIZE
+	.DW	SIZ_CH			; MODULE SIZE
 	.DW	CH_INITPHASE		; ADR OF INIT PHASE HANDLER
+	.DB	01H			; MODULE INFO BYTE
 ;
 CH_INITPHASE:
 	; INIT PHASE HANDLER, A=PHASE

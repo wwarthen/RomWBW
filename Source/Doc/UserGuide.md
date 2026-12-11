@@ -2957,7 +2957,7 @@ is analogous to the CP/M 2.2 `STAT` command.  Do **not** use the CP/M
 
 BPBIOS is the final evolution of the ZCPR and ZSDOS projects.  It
 provides a CP/M 2.2 compatibile operating environment, but is far
-more sophisticated.  It supports a banked memroy environment like
+more sophisticated.  It supports a banked memory environment like
 CP/M 3.
 
 Refer to the ReadMe.txt file in Source/BPBIOS for more details
