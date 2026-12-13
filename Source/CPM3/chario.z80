@@ -8,6 +8,7 @@
 ;	maclib Z80	; define Z80 op codes
 ;	maclib ports	; define port addresses
 	maclib modebaud.lib	; define mode bits and baud equates
+	include	hbios.z80	; HBIOS equates
 
 ;max$devices	equ 6
 
@@ -49,7 +50,7 @@
 ?ci:		; character input
 	;ld	bc,0000H	; unit 0, func 0 = CIN
 	ld	c,b		; Unit number to C
-	ld	b,00h		; HBIOS CIN Function
+	ld	b,BF_CIOIN	; HBIOS CIN Function
 	rst	08		; do it
 	ld	a,e		; put char in A
 	ret			; done
@@ -68,7 +69,7 @@
 ?cist:		; character input status
 	;ld	bc,0200H		; unit 0, func 2 = IST
 	ld	c,b			; Unit number to C
-	ld	b,02h			; HBIOS IST Function
+	ld	b,BF_CIOIST		; HBIOS IST Function
 	rst	08			; do it
 	or	a			; set flags
 	ret	z			; return w/ ZF set if no char ready
@@ -92,7 +93,7 @@
 	ld	e,c		; char to E
 	;ld	bc,0100H	; unit 0, func 1 = COUT
 	ld	c,b		; Unit number to C
-	ld	b,01h		; HBIOS COUT Function
+	ld	b,BF_CIOOUT	; HBIOS COUT Function
 	rst	08		; do it
 	ret			; done
 
@@ -119,7 +120,7 @@
 ?cost:		; character output status
 	;ld	bc,0300H		; unit 0, func 3 = OST
 	ld	c,b			; Unit number to C
-	ld	b,03h			; HBIOS OST Function
+	ld	b,BF_CIOOST		; HBIOS OST Function
 	rst	08			; do it
 	or	a			; set flags
 	ret	z			; return w/ ZF set if not ready to send

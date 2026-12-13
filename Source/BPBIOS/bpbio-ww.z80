@@ -25,7 +25,8 @@
 ; The BP BIOS supports IOBYTE, but in a unique manner.  Four physical devices
 ; are defined - COM1, COM2, PIO, and NULL.  These are assigned to the CON,
 ; AUXIN, AUXOUT, and LST logical devices by the I/O byte.  The NULL device is
-; a bit bucket for output, and returns nulls for input.
+; a bit bucket for output (always ready), and returns ^Z (EOF) for input
+; (input status is never ready).
 ;
 ; IOBYTE DESCRIPTION:	LIST   AUXOUT   AUXIN	CON
 ;	D7->D0		 XX	 XX	 XX	 XX
@@ -90,6 +91,10 @@ YES	EQU	TRUE
 				; << ******  SYSTEM SPECIFIC  ****** >>
 				; <<  Insert DEF-xxxx.LIB definition >>
 	INCLUDE	DEF-WW.LIB	; <<   file for your configuration.  >>
+
+				; << ******  SYSTEM SPECIFIC  ****** >>
+				; <<  RomWBW HBIOS equates           >>
+	INCLUDE	HBIOS.Z80	; <<  (same file as in CP/M 3)      >>
 
 	CSEG
 ;.....
@@ -231,8 +236,8 @@ JBSTRN:	JP	SECTRN		; BIOS Sectran (common, no skew)
 	INCLUDE	CBOOT-WW.Z80	; <<     in file CBOOT-xx.Z80      >>
 
 				; << ****** Hardware Specific ****** >>
-				; <<   HBIOS interface routines in   >>
-	INCLUDE	HBIOS.Z80	; <<          HBIOS.Z80              >>
+				; <<   HBIOS memory routines in      >>
+	INCLUDE	HBMEM-WW.Z80	; <<          HBMEM-WW.Z80           >>
 
 ; Deblocking Buffer Allocation
 
@@ -269,7 +274,7 @@ DPB:				; Marker for DPB start
 
 NRDPB	EQU	NMEDIA		; Number of DPB's
 	PAGE
-	INCLUDE	DPH-WW.LIB	; DPH table, drive slots and DIRBUF
+	INCLUDE	DPH-WW.LIB	; DPH table, XDPHs and DIRBUF
 	.LIST
 
 	PAGE

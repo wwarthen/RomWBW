@@ -11,8 +11,9 @@
 ; primary List (Printer) Device.
 ;
 ;
-; 1.4 - 04 Dec 26 - Always include NULL device			WW
-; 1.3 - 27 Mar 14 - Initial N8VEM test release			      WW+LN
+; 1.5 - 12 Dec 26 - NULL input returns ^Z (EOF), input status false	WW
+; 1.4 - 04 Dec 26 - Always include NULL device				WW
+; 1.3 - 27 Mar 14 - Initial N8VEM test release				WW+LN
 ; 1.2 - 28 Aug 01 - Final scrub for GPL release.			HFB
 ; 1.1a- 11 May 97 - Cleaned code, fixed added port accesses.		HFB
 ; 1.1 - 25 Jan 97 - Revised ESCC Baud rate calcs, added COM3-5.		HFB
@@ -88,8 +89,8 @@ PIO1:	DEFB	'PIO1'		; 4-Char ID
 
 	DEFW	ISFALSE		; Null Output
 	DEFW	ISTRUE		; Null Output Status
-	DEFW	ISFALSE		; Null Input
-	DEFW	ISTRUE		; Null Input Status
+	DEFW	NULIN		; Null Input (returns ^Z)
+	DEFW	ISFALSE		; Null Input Status (never ready)
 
 	DEFB	0		; - End-of-Table marker
 MAXBDV	EQU	[$-DEVCFG-1]/[COM2-COM1]  ; Number of Character Devices Defined
@@ -106,7 +107,7 @@ DEVTBL:	LD	HL,DEVCFG	; BYTE device table
 ; COM1 Input Status Test
 
 COM1IS:
-	LD	BC,0200H + HB_IODEV	; Func=$02 (IS), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOIST * 100H + HB_IODEV	; Func=$02 (IS), Device/Unit=HB_IODEV
 	RST	08
 	RET
 
@@ -115,7 +116,7 @@ COM1IS:
 ; Remain in Loop until Char ready, then Return Char in A
 
 COM1IN:
-	LD	BC,0000H + HB_IODEV	; Func=$00 (IN), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOIN * 100H + HB_IODEV	; Func=$00 (IN), Device/Unit=HB_IODEV
 	RST	08
 	LD	A,E
 	RET
@@ -124,7 +125,7 @@ COM1IN:
 ; COM1 Output Status Test
 
 COM1OS:
-	LD	BC,0300H + HB_IODEV	; Func=$03 (OS), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOOST * 100H + HB_IODEV	; Func=$03 (OS), Device/Unit=HB_IODEV
 	RST	08
 	RET
 
@@ -133,7 +134,7 @@ COM1OS:
 
 COM1OT:
 	LD	E,C		; Character to E
-	LD	BC,0100H + HB_IODEV	; Func=$01 (OT), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOOUT * 100H + HB_IODEV	; Func=$01 (OT), Device/Unit=HB_IODEV
 	RST	08
 	RET
 
@@ -147,7 +148,7 @@ COM1OT:
 ; COM2 Input Status Test
 
 COM2IS:
-	LD	BC,0200H + HB_IODEV + 1	; Func=$02 (IS), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOIST * 100H + HB_IODEV + 1	; Func=$02 (IS), Device/Unit=HB_IODEV
 	RST	08
 	RET
 
@@ -156,7 +157,7 @@ COM2IS:
 ; Remain in Loop until Char ready, then Return Char in A
 
 COM2IN:
-	LD	BC,0000H + HB_IODEV + 1	; Func=$00 (IN), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOIN * 100H + HB_IODEV + 1	; Func=$00 (IN), Device/Unit=HB_IODEV
 	RST	08
 	LD	A,E
 	RET
@@ -165,7 +166,7 @@ COM2IN:
 ; COM2 Output Status Test
 
 COM2OS:
-	LD	BC,0300H + HB_IODEV + 1	; Func=$03 (OS), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOOST * 100H + HB_IODEV + 1	; Func=$03 (OS), Device/Unit=HB_IODEV
 	RST	08
 	RET
 
@@ -174,7 +175,7 @@ COM2OS:
 
 COM2OT:
 	LD	E,C		; Character to E
-	LD	BC,0100H + HB_IODEV + 1	; Func=$01 (OT), Device/Unit=HB_IODEV
+	LD	BC,BF_CIOOUT * 100H + HB_IODEV + 1	; Func=$01 (OT), Device/Unit=HB_IODEV
 	RST	08
 	RET
 
@@ -186,7 +187,7 @@ COM2OT:
 ;.....
 ; Parallel Input Status Test
 
-PIO1IS:	JR	ISTRUE		; Not implemented
+PIO1IS:	JP	ISFALSE		; Not implemented (never ready)
 
 ;.....
 ; Parallel Input Data fetch
@@ -210,6 +211,8 @@ PIO1OT:	JP	ISFALSE		; Not implemented
 ISTRUE:	OR	0FFH		; Else set flags for Ready
 	RET
 
+NULIN:	LD	A,1AH		; Return ^Z (EOF)
+	RET
 
 ;:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ;::	  D e v i c e    I n i t i a l i z a t i o n	    ::

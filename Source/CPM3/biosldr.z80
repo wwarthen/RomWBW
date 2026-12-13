@@ -95,7 +95,7 @@ boot1:
 	ld	(unit),a		; save it
 	jr	c,selerr		; loop if below 0 entered
 	ld	bc,BC_SYSGET_DIOCNT	; HBIOS, get disk unit count
-	call	0FFF0h			; do it, E := disk unit count
+	call	HB_INVOKE		; do it, E := disk unit count
 	ld	a,(unit)		; get unit num back
 	cp	e			; compare to entry
 	jr	nc,selerr		; loop if too high
@@ -130,7 +130,7 @@ boot2:
 	ld	a,(slice)		; get slice
 	ld	e,a			; put in E
 	ld	l,0			; Bank is always zero
-	call	0FFF0h			; do it
+	call	HB_INVOKE		; do it
 
 	  else
 
@@ -141,7 +141,7 @@ boot2:
 
 	; Get unit & slice from HBIOS
 	ld	bc,BC_SYSGET_BOOTINFO	; HBIOS func: get boot info
-	call	0FFF0h			; do it, D := boot unit, E: := slice
+	call	HB_INVOKE		; do it, D := boot unit, E: := slice
 	ld	a,d			; move unit to A
 	ld	(unit),a		; save it
 	ld	a,e			; move slice to A
@@ -155,7 +155,7 @@ boot2:
 	ld	a,(slice)		; get boot slice
 	ld	e,a			; put in E
 	ld	b,BF_EXTSLICE		; HBIOS FUNC: SLICE
-	call	0FFF0H			; HBIOS call
+	call	HB_INVOKE		; HBIOS call
 
 	; Check errors from the Function
 	cp	ERR_NOUNIT		; compare to no unit error
@@ -205,14 +205,14 @@ const:
 	ld	a,82H
 	halt
 conin:
-	ld	bc,0080h		; unit 80h (console), func 0 = CIN
-	call	0FFF0h			; do it
+	ld	bc,BF_CIOIN * 256 + CIO_CONSOLE	; unit 80h (console), func 0 = CIN
+	call	HB_INVOKE		; do it
 	ld	a,e			; put in C
 	ret				; done
 conout:
 	ld	e,c			; output character in E
-	ld	bc,0180h		; unit 80h (console), func 1 = COUT
-	jp	0FFF0h
+	ld	bc,BF_CIOOUT * 256 + CIO_CONSOLE	; unit 80h (console), func 1 = COUT
+	jp	HB_INVOKE
 list:
 	ld	a,85H
 	halt
@@ -337,7 +337,7 @@ diskread:
 	; Seek to requested sector in DE:HL
 	push	bc			; save unit & count
 	ld	b,BF_DIOSEEK		; HBIOS func: seek
-	call	0FFF0h			; do it
+	call	HB_INVOKE		; do it
 	pop	bc			; recover unit & count
 	jp	nz,err_diskio		; handle error
 
@@ -345,9 +345,9 @@ diskread:
 	ld	e,b			; transfer count
 	ld	b,BF_DIOREAD		; HBIOS func: disk read
 	ld	hl,(dma)		; read into info sec buffer
-	ld	a,(0FFE0h)		; get current bank
+	ld	a,(HB_CURBNK)		; get current bank
 	ld	d,a			; put in D
-	call	0FFF0h			; do it
+	call	HB_INVOKE		; do it
 	jp	nz,err_diskio		; handle error
 	xor	a			; signal success
 	ret				; and done

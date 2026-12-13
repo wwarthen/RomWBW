@@ -1116,7 +1116,7 @@ two slices of IDE 0 and will unassign E:.
 
 When the command runs it will echo the resultant assignments to the
 console to confirm its actions. It will also display the remaining
-space available in disk buffers.
+space available in disk buffers (except under CP/M 3, see Notes).
 
 #### Usage (Bulk)
 
@@ -1127,6 +1127,10 @@ Bulk mode works by assigning drives sequentially starting at A: until all
 drives are used, or there are no more options to process. Each option
 will typically map between 0 and N drives depending on the option
 and the available hardware in your system.
+
+If bulk mode runs out of drive letters (all drives up to P: are used),
+it stops and keeps the assignments made so far.  Any options that have
+not been processed are ignored.  Unknown option letters are ignored.
 
 `ASSIGN /B=`*`<option><option>`*... will perform bulk assignment .
 
@@ -1161,6 +1165,18 @@ generally choose 1 of the following:
 | H      | Hard Drive  | Assign slices evenly from all hard drives   | ...max   |
 | L      | Legacy HD   | Assign slices from all hard drives (legacy) | 6,...max |
 | Z      | Exclude All | Un-assign all remaining drives               | ...max   |
+
+Drive letters that are not reached by the options are left unassigned, as if
+`Z` were added at the end. Previous assignments of those drive letters are not
+kept. Use `P` to keep the assignment of a drive letter.
+
+Each drive assigned by bulk mode uses disk buffer space (see Notes).
+The `S`, `H` and `L` options stop assigning drives when the disk buffer
+space runs out and keep the drives that fit, so they may assign fewer
+drives than shown in the examples below.  If there is not enough disk
+buffer space for a drive assigned by `B`, `A`, `O` or `F`, the command
+aborts with "Insufficient disk buffer space, aborting!" and no
+assignments are changed.
 
 `S`lices assignment will map all remaining drives to slices from the boot device.
 If I have other hard drives present these will not be mapped by this option.
@@ -1202,6 +1218,13 @@ ASSIGN command will display the amount of buffer space remaining
 after an assign command is executed. Buffer space is freed if a drive
 is unassigned. If the total assignments exceed the available disk
 buffer space available, the command will abort with an error message.
+Bulk mode (`/B`) is handled as described under Usage (Bulk): the `S`,
+`H` and `L` options assign only the drives that fit.
+
+Under CP/M 3, the disk buffers are allocated when the system is
+generated (GENCPM).  `ASSIGN` does not display the remaining buffer
+space and does not limit assignments, including `/B` assignments, to
+the space available.
 
 The `ASSIGN` command does not check to see if the device and slice
 being assigned actually contains readable media. If the assigned
@@ -1255,13 +1278,9 @@ vs. CP/M 3.  If you utilize an RSX that modifies the BDOS version
 returned, you are likely to have serious problems.  In this case, be
 sure to use `ASSIGN` prior to loading the RSX or after it is unloaded.
 
-`ASSIGN` also works under BPBIOS.  In this case, BPBIOS allocates the
-disk buffers itself.  `ASSIGN` does not display the remaining buffer
-space and does not limit `/B` assignments to the space available.  If
-the requested assignments do not all fit, BPBIOS unassigns the drives
-that do not fit and `ASSIGN` reports how many were unassigned.  Use
-`ASSIGN` with no parameters to see the resulting assignments.  Older
-versions of `ASSIGN` refuse to run under BPBIOS.
+`ASSIGN` also works under BPBIOS.  The disk buffer space is displayed
+and checked the same way as under CP/M 2.2, including for `/B`
+assignments.  Older versions of `ASSIGN` refuse to run under BPBIOS.
 
 When `ASSIGN` assigns a drive letter to an area on disk (slice), it
 does **not** initialize this area.  If it was previously initialized,

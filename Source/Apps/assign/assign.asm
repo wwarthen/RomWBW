@@ -6,17 +6,17 @@
 ;	Author:  Wayne Warthen (wwarthen@gmail.com)
 ;_______________________________________________________________________________
 ;
-; Usage:
-;   ASSIGN D:[=[{D:|<device>[<unitnum>]:[<slicenum>]}]][,...]
-;     ex: ASSIGN		(display all active drive assignments)
-;         ASSIGN /?		(display version and usage)
-;         ASSIGN /L		(display all possible devices)
-;         ASSIGN /B=OPTS	(perform assignment based on options)
-;         ASSIGN C:		(display assignment for C:)
-;         ASSIGN C:=D:		(swaps C: and D:)
-;         ASSIGN C:=FD0:	(assign C: to floppy unit 0)
-;         ASSIGN C:=IDE0:1	(assign C: to IDE unit0, slice 1)
-;         ASSIGN C:=		(unassign C:)
+; Usage: ASSIGN D:[=[{D:|<device>[<unitnum>]:[<slicenum>]|<unit>.<slice>]}][,...]
+;   ex. ASSIGN           (display all active assignments)
+;       ASSIGN /?        (display version and usage)
+;       ASSIGN /L        (display all known devices)
+;       ASSIGN /B=<OPTS> (perform assignment based on options)
+;       ASSIGN C:        (display assignment for C:)
+;       ASSIGN C:=D:     (swaps C: and D:)
+;       ASSIGN C:=FD0:   (assign C: to floppy unit 0)
+;       ASSIGN C:=IDE0:1 (assign C: to IDE unit 0, slice 1)
+;       ASSIGN C:=3.1    (assign C: to HBIOS disk unit 3, slice 1)
+;       ASSIGN C:=       (unassign C:)
 ;_______________________________________________________________________________
 ;
 ; Change Log:
@@ -47,17 +47,20 @@
 ;                    Improve formatting of assigned output
 ;   2026-09-28 [WBW] Add column header for full assignment listing
 ;   2026-12-04 [WBW] Support for BPBIOS
-;_______________________________________________________________________________
-;
-; ToDo:
-;  1) ASSIGN C: causes drive map to be reinstalled unnecessarily
-;_______________________________________________________________________________
+;   2026-12-07 [WBW] Use new drive map rebuild routines in OS
+;                    Device names from HBIOS DIOTAG
+;                    Improved buffer requirement calc and print
+;                    Handle edge cases in /B
+;   2026-12-11 [WBW] <unit> without .<slice> assigns slice 0 (it unassigned
+;                    the drive)
 ;
 ;===============================================================================
 ; Definitions
 ;===============================================================================
 ;
 stksiz	.equ	$40		; Working stack size
+;
+ndrvs	.equ	16		; number of drive letters (A: - P:)
 ;
 restart	.equ	$0000		; CP/M restart vector
 bdos	.equ	$0005		; BDOS invocation vector
@@ -74,6 +77,10 @@ lf	.equ	10		; line feed char
 ;===============================================================================
 ; Code Section
 ;===============================================================================
+;
+; This application runs in high (common) memory because at some points
+; it must select OS banks into low memory to get or manipulate OS
+; disk structures.
 ;
 	.org	$100
 ;
@@ -130,141 +137,84 @@ init:
 	ld	c,$0C		; function number
 	call	bdos		; do it, HL := version
 	ld	(cpmver),hl	; save it
-	;push	hl		; *debug*
-	;pop	bc		; *debug*
-	;call	prthexword	; *debug*
-	;ld	a,l		; low byte
-	;cp	$30		; CP/M 3.0?
 ;
-	; get location of config data and verify integrity
+	; check for valid stamp
+	; CPM2/3: 'W', ~'W', BPBIOS: 'B',~'B'
 	ld	hl,stamp	; HL := adr or RomWBW zero page stamp
 	ld	a,(hl)		; get first byte of RomWBW marker
-	cp	'B'		; BPBIOS marker?
-	jp	z,initbp	; if so, handle BPBIOS
 	cp	'W'		; match?
-	jp	nz,errinv	; abort with invalid config block
+	jr	nz,init1	; if not, look for BPBIOS stamp
 	inc	hl		; next byte (marker byte 2)
 	ld	a,(hl)		; load it
 	cp	~'W'		; match?
 	jp	nz,errinv	; abort with invalid config block
+	jr	init2		; good to go
+;
+init1:
+	; check for BPBIOS stamp
+	cp	'B'		; match?
+	jp	nz,errinv	; abort with invalid config block
+	inc	hl		; next byte (marker byte 2)
+	ld	a,(hl)		; load it
+	cp	~'B'		; match?
+	jp	nz,errinv	; abort with invalid config block
+	ld	a,$FF		; set BPBIOS
+	ld	(bpmod),a	; ... mode flag
+	jr	init2		; good to go
+;
+init2:
+	; ensure we have expected OS version
 	inc	hl		; next byte (major/minor version)
-	call	chkver		; check version, bump past it
+	call	chkver		; check version, bump past it, HL incremented
 	ret	nz		; abort with invalid os version
 ;
-	; dereference HL to point to CBIOS extension data
+	; verify and grab a local copy of the CBIOS/BPBIOS extension block
 	ld	a,(hl)		; dereference HL
 	inc	hl		;   ... to point to
-	ld	h,(hl)		;   ... ROMWBW config data block
-	ld	l,a		;   ... in CBIOS
+	ld	h,(hl)		;   ... CBIOS/BPBIOS extension
+	ld	l,a		;   ... block
+	call	bpxget		; copy and check it
+	ret	nz		; abort on error
 ;
-	; skip device map address
-	inc	hl		; bump two bytes
-	inc	hl		; ... past device map address entry
-;
-	; get location of drive map
-	ld	e,(hl)		; dereference HL
-	inc	hl		; ... into DE to get
-	ld	d,(hl)		; ... drive map pointer
-	inc	hl		; skip past drive map pointer
-	ld	(maploc),de	; and save it
-;
-	; get location of dpbmap
-	ld	e,(hl)		; dereference HL
-	inc	hl		; ... into DE to get
-	ld	d,(hl)		; ... DPB map pointer
-	ld	(dpbloc),de	; and save it
-;
-	; test for CP/M 3 and branch if so
+	; branch to OS-specific initialization
+	ld	a,(stamp)	; get first byte of stamp
+	cp	'B'		; BPBIOS?
+	jr	z,initbp	; if so, do BPBIOS init
 	ld	a,(cpmver)	; low byte of cpm version
 	cp	$30		; CP/M 3.0?
 	jp	nc,initcpm3	; handle CP/M 3.0 or greater
+	; fall-thru to CP/M 2 init
 ;
 ; CP/M 2.2 (CBIOS) initialization
 ;
-	; make a local working copy of the drive map
-	ld	hl,(maploc)	; copy from CBIOS drive map
-	ld	de,mapwrk	; copy to working drive map
-	dec	hl		; point to entry count
-	ld	a,(hl)		; get entry count
-	inc	hl		; restore hl pointer to drive map start
-	add	a,a		; multiple a by
-	add	a,a		; ... size of entries (4 bytes each)
-	ld	c,a		; set BC := 0A
-	ld 	b,0		; ... so BC is length to copy
-	ldir			; do the copy
+initcpm2:
 ;
-	; determine end of CBIOS (assume HBIOS for now)
-	ld	hl,($FFFC)	; get proxy start address
-	ld	(bioend),hl	; save as CBIOS end address
+; The CP/M 2.2 drive table is in common memory 
+;
+	call	getmap		; do it
 ;
 	; check for UNA (UBIOS)
 	ld	a,($FFFD)	; fixed location of UNA API vector
 	cp	$C3		; jp instruction?
-	jr	nz,initx	; if not, not UNA
+	jr	nz,initcpm2_z	; if not, not UNA
 	ld	hl,($FFFE)	; get jp address
 	ld	a,(hl)		; get byte at target address
 	cp	$FD		; first byte of UNA push ix instruction
-	jr	nz,initx	; if not, not UNA
+	jr	nz,initcpm2_z	; if not, not UNA
 	inc	hl		; point to next byte
 	ld	a,(hl)		; get next byte
 	cp	$E5		; second byte of UNA push ix instruction
-	jr	nz,initx	; if not, not UNA
-	ld	hl,unamod	; point to UNA mode flag
-	ld	(hl),$FF	; set UNA mode flag
-	ld	c,$F1		; UNA func: Get HMA
-	rst	08		; call UNA, HL := UNA proxy start address
-	ld	(bioend),hl	; save as CBIOS end address
+	jr	nz,initcpm2_z	; if not, not UNA
+	ld	a,$FF		; set UNA
+	ld	(unamod),a	; ... mode flag
 ;
-initx:
-	; compute size of CBIOS
-	ld	hl,(bioend)	; HL := end address
-	ld	de,(bioloc)	; DE := starting address
-	xor	a		; clear carry
-	sbc	hl,de		; subtract to get size in HL
-	ld	(biosiz),hl	; and save it
-;
-	; establish heap limit
-	ld	hl,(bioend)	; HL := end of CBIOS address
-	ld	de,-$40		; allow 40 bytes for CBIOS stack
-	add	hl,de		; adjust
-	ld	(heaplim),hl	; save it
-;
-	; establish remaining heap, used for estimation during /b
-	ld	de,(maploc)	; start of free heap space
-	or	a		; clear carry
-	sbc	hl,de		; upper heap - start of heap = size
-	ld	de,SIZ_DBUF	; 128 bytes for directory buffer
-	sbc	hl,de		; less directory buffer overhead
-	ld	(heaprem),hl	; save heap size that can be allocated
-#if 0
-	ld	a,' '
-	call	crlf
-	ld	bc,(bioloc)
-	call	prthexword
-	call	prtchr
-	ld	bc,(bioend)
-	call	prthexword
-	call	prtchr
-	ld	bc,(maploc)
-	call	prthexword
-	call	prtchr
-	ld	bc,(heaplim)
-	call	prthexword
-	call	prtchr
-	ld	bc,(heaprem)
-	call	prthexword
-#endif
-;
- 	; return success
+initcpm2_z:
 	xor	a		; signal success
 	ret			; return
 ;
 ; CP/M 3 initialization
 ;
 initcpm3:
-	ld	a,22		; XBIOS DRVTBL function
-	call	xbios		; Invoke XBIOS
-	ld	(drvtbl),hl	; save DRVTBL address
 ;
 ; The CP/M 3 drvtbl is in common memory, but the XDPHs are not.
 ; So, here we temporarily swap the bank to the CP/M 3 system
@@ -278,47 +228,11 @@ initcpm3:
 	push	af		; save it
 	ld	bc,BC_SYSGET_BNKINFO ; HBIOS Get Bank Info
 	rst	08		; call HBIOS, E=User Bank
-	ld	a,e		; HBIOS User Bank
-	call	bnksel		; HBIOS BNKSEL
-;
-	; copy CP/M 3 drvtbl to drvmap working copy
-	ld	hl,(drvtbl)	; get drive table in HL
-	ld	de,mapwrk	; DE := working drive map
-	ld	b,16
-initc2:
-	push	hl		; save drvtbl entry adr
-	ld	a,(hl)		; deref HL to get DPH adr
-	inc	hl		; ...
-	ld	h,(hl)		; ...
-	ld	l,a		; ...
-	ld	a,l		; check for
-	or	h		; ... zero
-	jr	nz,initc3	; if not zero, copy entry
-	inc	de		; ... else bump past unit field
-	jr	initc4		; ... and continue without copying
-initc3:
-	dec	hl		; back up to
-	dec	hl		; ... unit
-	ld	a,(hl)		; get unit from drvtbl
-	ld	(de),a		; save unit to drvmap
-	inc	hl		; bump to slice
-	inc	de		; bump to slice
-	ld	a,(hl)		; get slice from drvtbl
-	ld	(de),a		; save slice to drvmap
-initc4:
-	inc	de		; bump past slice
-	inc	de		; skip
-	inc	de		; ... dph
-	pop	hl		; back to drvtbl entry
-	inc	hl		; bump to
-	inc	hl		; ... next drvtbl entry
-	djnz	initc2
-;
-	; switch back to tpabnk
+	ld	a,e		; put in A
+	call	bnksel		; switch to CPM3 system bank
+	call	getmap		; build working drive map from XDPHs
 	pop	af		; recover prev bank
-	call	bnksel		; HBIOS BNKSEL
-;
- 	; return success
+	call	bnksel		; ... and select it
 	xor	a		; signal success
 	ret			; return
 ;
@@ -326,77 +240,70 @@ initc4:
 ;
 ; BPBIOS (running ZSDOS, so it reports CP/M 2.2) places a stamp in
 ; page zero like CBIOS, but with a marker of 'B',~'B'.  The stamp
-; points to the BPBIOS extension block which describes the drive
-; slots.  Each logical drive (DPHTBL entry) points to the DPH of a
-; drive slot, and the HBIOS unit and slice are stored at fixed
-; offsets from the DPH.  Everything is in common memory.
+; points to the BPBIOS extension block which describes the XDPHs.
+; Everything is in common memory.
 ;
 initbp:
-	inc	hl		; next byte (marker byte 2)
-	ld	a,(hl)		; load it
-	cp	~'B'		; match?
-	jp	nz,errinv	; abort with invalid config block
-	inc	hl		; next byte (major/minor version)
-	call	chkver		; check version, bump past it
-	ret	nz		; abort with invalid os version
+	call	getmap		; build working drive map from XDPHs
+	xor	a		; signal success
+	ret			; return
 ;
-	; dereference HL to point to BPBIOS extension block
-	ld	a,(hl)		; dereference HL
-	inc	hl		;   ... to point to
-	ld	h,(hl)		;   ... BPBIOS extension
-	ld	l,a		;   ... block
+; Copy the extension block (BPBIOS BPX, or CBX for CBIOS and CP/M 3)
+; at HL to bpxdat and check it.  All of them have the same layout.
+; Returns NZ on error (reported).
+;
+bpxget:
 	ld	a,(hl)		; get block version
-	cp	1		; expected version?
+	cp	2		; expected version?
 	jp	nz,errver	; abort with invalid os version
 	inc	hl		; bump past version
 	ld	de,bpxdat	; local copy of extension block
 	ld	bc,bpxsiz	; size of extension block data
 	ldir			; copy it
-	ld	a,(bpndrv)	; number of drive slots
-	cp	16		; must be 16
+	ld	a,(bpndrv)	; number of XDPHs
+	cp	ndrvs		; must be 16
 	jp	nz,errver	; abort with invalid os version
+	xor	a		; signal success
+	ret
 ;
-	ld	a,$FF		; set BPBIOS
-	ld	(bpmod),a	; ... mode flag
+; Build the working drive map from the DPH table and XDPHs described
+; by bpxdat.  Under CP/M 3, the system bank must be selected by the caller.
 ;
-	; build working drive map from DPHTBL and drive slots
-	ld	hl,(bpdtbl)	; BPBIOS DPH pointer table
+getmap:
+	ld	hl,(bpdtbl)	; DPH pointer table
 	ld	de,mapwrk	; working drive map
-	ld	b,16		; 16 drives
-initbp1:
+	ld	b,ndrvs		; 16 drives
+getmap1:
 	push	bc		; save loop control
 	ld	c,(hl)		; BC := DPH
 	inc	hl		; ...
 	ld	b,(hl)		; ...
-	inc	hl		; bump to next DPHTBL entry
+	inc	hl		; bump to next DPH table entry
 	push	hl		; save it
 	ld	a,b		; check for
 	or	c		; ... zero
-	jr	z,initbp2	; if zero, drive not assigned
-	ld	a,(bpunit)	; offset of unit in slot
+	jr	z,getmap2	; if zero, drive not assigned
+	ld	a,(bpunit)	; offset of unit in XDPH
 	call	bpfld		; HL := adr of unit
 	ld	a,(hl)		; get unit
 	ld	(de),a		; save to drive map
 	inc	de		; bump to slice
-	ld	a,(bpslic)	; offset of slice in slot
+	ld	a,(bpslic)	; offset of slice in XDPH
 	call	bpfld		; HL := adr of slice
 	ld	a,(hl)		; get slice
 	ld	(de),a		; save to drive map
 	dec	de		; back to start of entry
-initbp2:
+getmap2:
 	ld	a,4		; size of drive map entry
 	ex	de,hl		; bump DE
 	call	addhl		; ... to next
 	ex	de,hl		; ... drive map entry
-	pop	hl		; recover DPHTBL pointer
+	pop	hl		; recover DPH table pointer
 	pop	bc		; recover loop control
-	djnz	initbp1		; loop as needed
+	djnz	getmap1		; loop as needed
+	ret
 ;
- 	; return success
-	xor	a		; signal success
-	ret			; return
-;
-; Compute address of a BPBIOS drive slot field
+; Compute address of an XDPH field
 ; BC = DPH address, A = signed offset from DPH
 ; Returns HL = BC + A
 ;
@@ -506,14 +413,14 @@ process3:	; handle <unit>.<slice> assignment
 	call	getnum		; get number from buffer (unit)
 	jp	c,errnum	; abort on overflow
 	ld	(unit),a	; save as disk unit num
+	ld	de,drvmap	; setup routine to do assignment
 	ld	a,(hl)		; get current character
 	cp	'.'		; check for separator
-	jr	nz,process4	; handle unit only spec
+	jr	nz,process4	; handle unit only spec (slice 0)
 	inc	hl		; skip past '.'
 	call	getnum		; get number from buffer (slice)
 	jp	c,errnum	; abort on overflow
 	ld	(slice),a	; save as slice number
-	ld	de,drvmap	; setup routine to do assignment
 	jr	process4	; and continue
 ;
 process4:	; check for terminating null or comma
@@ -550,33 +457,22 @@ findunit:
 	ld	b,e		; use device count for loop count
 	ld	c,0		; use C for device index
 findunit1:
-	; get device name and device unit
+	; build device name (tag and device number) in tmpstr
 	push	bc		; preserve loop control
-	ld	b,BF_DIODEVICE	; get device info, D=device id, E=device unit
-	rst	08		; do it
-	ld	a,e		; device unit to A
-	push	af		; save for later
-;
-	; build device name in tempstr
-	ld	hl,devtbl	; start of device name table
-	ld	a,d		; device index
-	add	a,a		; word offset
-	call	addhl		; lookup, hl is adr of string ptr
-	ld	a,(hl)		; dereference
-	inc	hl
-	ld	h,(hl)		; msb
-	ld	l,a		; lsb
-;
-	; Copy device name to tmpstr
-	ld	de,tmpstr	; destination is tempstr
-	call	strcpy		; copy to tmpstr
-;
-	pop	af		; recover device unit
-	push	de		; string pointer
-	pop	iy		; to IY
+	ld	a,c		; unit to a
+	call	gettag		; de := device tag
+	ex	de,hl		; hl := device tag
+	ld	de,tmpstr	; destination is tmpstr
+	call	strcpy		; copy to tmpstr, de := end of string
+	pop	bc		; recover unit in c
+	push	bc		; ... and save again
+	push	de		; save end of string
+	ld	b,BF_DIODEVICE	; hbios func: report device info
+	rst	08		; call hbios, e := device number
+	pop	iy		; iy := end of string
 	ld	h,0		; msb always 0
-	ld	l,a		; device unit to L
-	call	bindec		; convert to decimal
+	ld	l,e		; device number to l
+	call	bindec		; convert to decimal, store at IY
 	xor	a		; null
 	ld	(iy),a		; terminate string
 ;
@@ -695,10 +591,7 @@ devlstu1:
 	call	prtstr		; ... to look nice
 	push	bc		; save loop control vars
 	ld	a,c		; put unit num in A
-	push	af		; save it
-	call	prtdevu		; print the device name
-	pop	af		; restore unit num
-	call	prtdecb		; print unit num
+	call	prtdev		; print device mnemonic and unit num
 	ld	a,':'		; colon delimiter
 	call	prtchr		; print it
 	pop	bc		; restore loop control
@@ -731,6 +624,10 @@ bootdr:
 	xor	a		; next dest drive letter start at A:
 	ld	(dstdrv),a
 bootdr1:
+	; H, S and L stop quietly when out of disk buffer space, so the flag
+	; is cleared for each option
+	xor	a		; not out of
+	ld	(bootovf),a	; ... disk buffer space (yet)
 	; process next letter in the cmd line options
 	ld	a,(tmpstr)	; next letter
 	res	5,a		; FORCE UPPERCASE (IMPERFECTLY)
@@ -760,8 +657,17 @@ bootdr1:
 	; no valid option was found just ignore and continue
 	; potentially signal an error
 	pop	hl		; remove the return address, since no match
+	or	a		; clear carry (left by cp), continue
 bootdr2:
-	jr	c,bootdr4	; if overflowed, exhaused drives then error
+	; carry means the option could not assign a drive.  if out of disk
+	; buffer space, report it and abort.  if out of drive letters, stop
+	; and keep the drives assigned so far.
+	jr	nc,bootdr2a	; continue if the option completed
+	ld	a,(bootovf)	; out of disk buffer space?
+	or	a		; set flags
+	jp	nz,errbuf	; if so, report it and abort
+	jr	bootdr3		; else out of drive letters, done
+bootdr2a:
 	; bump to next letter in tmp str, by shifing string left in buffer
 	ld	hl,tmpstr+1	; copy from +1 in buffer
 	ld	a,(hl)		; copy next char for Z check
@@ -771,27 +677,18 @@ bootdr2:
 	or	a		; set flags based on next char
 	jr	nz,bootdr1	; loop if character found
 bootdr3:
-	xor	a		; success
-	ret			; finished
-bootdr4:
-	or	$ff		; failure
-	ret			; finished
+	; if there are additional drives mapped beyond the ones that
+	; /B touched, they can cause unintuitive issues like errors
+	; due to multiple drives mapped to one unit/slice.
+	; to avoid this, unassign the drive letters /B did not reach
+	; (implied Z).
+	jr	bootdrz
 ;
 ; -------------------------------------------------
 ; /B=XXX AGORITHMS START HERE
 ;
 ; PRESERVE, SKIP 1, JUST LOOP
 bootdrp:
-	; determine the drive being preserved, calc estimate
-	ld	hl,(mapadr)	; address of next map entry in table. Indirect
-	ld	a,(hl)		; the unit number of drive being skipped
-	call	bootdest	; for unit in A, calc the heap estimate -> DE
-	; subtract bytes from estimate, not not checking for overflow
-	ld	hl,(heaprem)	; remaing heap estimate
-	or	a		; clear carry
-	sbc	hl,de		; subtract slice from heap estimate
-	ld	(heaprem),hl	; update estimate based on adding slice
-	; and skip to next drive
 	call	bootinc		; Skip to next drive letter
 	ret			; Finished
 ;
@@ -801,8 +698,6 @@ bootdrx:
 	ld	(unit),a	; set unit
 	xor	a		; slice 0
 	ld	(slice),a	; save as slice to assign.
-	ld	hl,SIZ_DMAP	; heap used is 4 bytes for drvmap entry only
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 	call	bootadd 	; assign the slice
 	ret			; Finished, returning error
 ;
@@ -812,10 +707,16 @@ bootdrz:
 	ld	(unit),a	; set unit
 	xor	a		; slice 0
 	ld	(slice),a	; save as slice to assign.
-	ld	hl,0		; all remainging drives consume 0 bytes
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 bootdrz1:
-	call	bootadd 	; assign the slice
+	ld	hl,(mapadr)	; current map entry
+	ld	a,(hl)		; unit
+	inc	a		; already unassigned ($FF)?
+	jr	z,bootdrz2	; if so, just skip it
+	call	bootadd 	; unassign and show it
+	jr	bootdrz3	; check for more
+bootdrz2:
+	call	bootinc		; skip to next drive letter
+bootdrz3:
 	jr	nc,bootdrz1	; NC still can continue to allocate
 	xor	a		; success
 	ret			; Finished
@@ -828,7 +729,6 @@ bootdrb:
 	ld	(slice),a	; save as slice to assign.
 	ld	a,d		; boot unit id returned in D
 	ld	(unit),a	; save as unit number
-	call	bootdest	; calc estimat of unit A store in (sliceem)
 	call	bootadd 	; add the boot drive slice
 	ret			; Finished, returning error
 ;
@@ -838,8 +738,6 @@ bootdra:
 	ld	(atrmask),a	; mask for device attributes
 	ld	a,%00010101	; specific mask for RAM DRIVE.
 	ld	(atrcomp),a	; compare to after mask
-	ld	hl,EST_MD	; estimate of heap used. for RAM ROM
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 	call	bootadds	; do single slice assignment
 	ret			; Finished, returning error
 ;
@@ -851,8 +749,6 @@ bootdro:
 	ld	(atrmask),a	; mask for device attributes
 	ld	a,%00010100	; for values "MD_AROM", "MD_AFSH"; Att="000101x0"
 	ld	(atrcomp),a	; compare to after mask
-	ld	hl,EST_MD	; estimate of heap used. for RAM ROM
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 	call	bootadds	; do single slice assignment
 	ret			; Finished, returning error
 ;
@@ -861,8 +757,6 @@ bootdrf:
 	ld	a,%11000000	; device parameters (Removable Floppy)
 	ld	(atrmask),a	; mask for device attributes
 	ld	(atrcomp),a	; compare to after mask
-	ld	hl,EST_FD	; estimate of heap used. for Floppy
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 	call	bootadds	; do single slice assignment
 	ret			; Finished, returning error
 ;
@@ -871,8 +765,6 @@ bootdrs:
 	; find the boot drive, save unit /slice number
 	ld	a,(mapwrk)	; boot drive unit number
 	ld	(unit),a	; save as unit number to assign
-	ld	hl,EST_HD	; estimate of heap used, for HDD
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 	ld	a,0		; starting slice number
 bootdrs1:
 	; A is next slice to assign when entering here
@@ -891,16 +783,16 @@ bootdrh:
 	ld	a,%00100000	; device parameters (High Capacity)
 	ld	(atrmask),a	; mask for device attributes
 	ld	(atrcomp),a	; compare to after mask
-	ld	hl,EST_HD	; estimate of heap used, for HDD
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 	; count the number of drives matching criteria
 	call	bootcnt		; return Drive count in A
 	; compute Slices per volume from drv count in A
 	call	bootdrh1	; return SPV in A
 	ld	(slicec),a	; slice per volume count
-	; do the drive assignment
+	; do the drive assignment.  like S and L, stop quietly when out
+	; of drive letters or disk buffer space
 	call	bootaddn	; do the drive assignment
-	ret			; Finished returning error
+	xor	a		; success
+	ret			; finished
 ;
 ; Input A contains device count return SPV (slices per volume) in A
 bootdrh1:
@@ -909,8 +801,8 @@ bootdrh1:
 	ld	d,a		; put it in d
 	ld	a,16 		; total number of drives
 	sub	d		; less assigned = remaining
-	; above assumes we have space remaining on heap for all drives
-	; ideally should take A=Min( A, (heaprem)/EST_HD ) before division
+	; above assumes there is disk buffer space for all drives.  if
+	; not, bootadd stops assigning when the space is used up.
 	ld	d,a		; divides d - remaing drives
 ; The following routine divides d by e and places the quotient in d and the remainder in a
 ; https://wikiti.brandonw.net/index.php?title=Z80_Routines:Math:Division
@@ -932,8 +824,6 @@ bootdrl:
 	ld	a,%00100000	; device parameters (High Capacity)
 	ld	(atrmask),a	; mask for device attributes
 	ld	(atrcomp),a	; compare to after mask
-	ld	hl,EST_HD	; estimate of heap used, for HDD
-	ld	(slicmem),hl	; save estmate so heap space can be counted
 	;
 	; count the number of drives matching criteria
 	call	bootcnt		; return Drive count in A
@@ -961,50 +851,17 @@ bootdrl2:
 	ret
 ;
 ; -------------------------------------------------
-; Memory allocation estimates for each device type
+; Disk buffer sizes by device class
 ;
-SIZ_DBUF	.EQU 	128		; actual size of directory buffer
-SIZ_DPH		.EQU	20		; actual size of a DPH structure
-SIZ_DMAP	.EQU	4		; actual bytes per drvmap entry
+; CSV/ALV buffer sizes by device class, must match the CBIOS and BPBIOS
 ;
-EST_FIXED	.EQU	SIZ_DPH+SIZ_DMAP ; overhead for all assignments
-;
-EST_MD		.EQU	EST_FIXED + 24	; estimated size for ram/rom
-EST_FD		.EQU	EST_FIXED + 192 ; estimated size for floppy
-EST_HD		.EQU	EST_FIXED + 256 ; estimated size hdd (CKS/ALS)
+CKS_FD		.EQU	64		; CKS: dir ent / 4 = 256 / 4 = 64
+ALS_FD		.EQU	710 / 8 + 1	; ALS: (dsm / 8) + 1, largest floppy dsm is 710
+CKS_HD		.EQU	0		; CKS: 0 for non-removable media
+ALS_HD		.EQU	256		; ALS: blks / 8 = 2048 / 8 = 256
 ;
 ; -------------------------------------------------
 ; /B=XXX - General Purpose Functions
-;
-; Determine Slice Estimate for Unit in A reg
-; storing estimate in (slicmem), and DE
-;
-bootdest:
-	; is it assigned
-	ld	c,a		; store unit (passed in A) for hbios call
-	ld	de,SIZ_DMAP	; assume unassigned, 4 bytes for drvmap
-	cp	$FF		; unassigned?
-	jr	z,bootdest2	; finished at this point.
-	; check for UNA mode, before calling HBIOS
-	ld	a,(unamod)	; get UNA mode flag, and set Flags
-	or	a		; if UNA Mode then dont do hbios lookup
-	jr	nz,bootdest1	; use worst case scenario (future una call)
-	; determine device type by hbios lookup
-	ld	b,BF_DIODEVICE  ; get device info
-	rst	08		; Note C was set above
-	; now work out the bytes to allocate
-	ld	a,d		; device type to A
-	ld	de,EST_MD	; assume md size
-	cp	DIODEV_MD	; ram/rom MD device
-	jr	z,bootdest2	; finished at this point
-	ld	de,EST_FD	; assume floppy
-	cp	DIODEV_FD	; floppy device
-	jr	z,bootdest2	; finished at this point
-bootdest1:
-	ld	de,EST_HD	; otherwise assume HD
-bootdest2:
-	ld	(slicmem),de
-	ret
 ;
 ; Count Number of Devices
 ; (atrmask) mask the device attribtes
@@ -1097,7 +954,7 @@ bootadd:
 	; do we need to perform duplicate check
 	ld	a,(dstdrv)	; next destination drive to map, could be A: (=0)
 	or	a		; is it A:
-	jr	z,bootadd1	; nothing to check  we are assigning the A: drive
+	jr	z,bootadd1	; nothing to check, we are assigning the A: drive
 	; perform duplicate check before assignment
 	ld	b,a		; B number of entries to check
 	ld	hl,mapwrk	; HL point to working drive map table to compare to
@@ -1106,20 +963,43 @@ bootadd:
 	jr	z,bootinc1	; Z - found a duplicate, exit out
 ;
 bootadd1:
-	; check we have enough heap to allocate
-	ld	hl,(heaprem)	; remaing heap estimate
-	ld	de,(slicmem)	; memory alloc per drive
-	or	a		; clear carry
-	sbc	hl,de		; subtract slice from heap estimate
-	ret	c		; overflow (not enough heap) so abort
-	ld	(heaprem),hl	; update estimate based on sub of mem
-	; actually assign it.
+	; assign it, saving the previous entry
 	ld	hl,(mapadr)	; address of next map entry in table
-	ld	a,(unit)	; the unit number
-	ld	(hl), a		; write unit number to Table
-	inc	hl
+	ld	e,(hl)		; de := previous
+	inc	hl		; ... unit
+	ld	d,(hl)		; ... and slice
+	push	de		; save it
 	ld	a,(slice)	; the slice
-	ld	(hl), a		; write slice to the table
+	ld	(hl),a		; write slice to the table
+	dec	hl
+	ld	a,(unit)	; the unit number
+	ld	(hl),a		; write unit number to Table
+	; check the drives assigned so far fit in the disk buffer space.
+	; under CP/M 3, the buffers are preallocated (space is zero).
+	ld	hl,(bpdbs)	; disk buffer space
+	ld	a,h		; check for
+	or	l		; ... zero
+	jr	z,bootadd2	; if so, nothing to check
+	ld	a,(dstdrv)	; drives A: thru
+	inc	a		; ... this one
+	ld	b,a		; ... are counted
+	call	bufneedn	; hl := disk buffer space needed
+	ex	de,hl		; de := needed
+	ld	hl,(bpdbs)	; available
+	or	a		; clear carry
+	sbc	hl,de		; available - needed
+	jr	nc,bootadd2	; if it fits, continue
+	pop	de		; recover previous entry
+	ld	hl,(mapadr)	; and restore
+	ld	(hl),e		; ... it
+	inc	hl		; ...
+	ld	(hl),d		; ...
+	ld	a,$FF		; flag out
+	ld	(bootovf),a	; ... of disk buffer space
+	scf			; not enough space, cannot assign
+	ret
+bootadd2:
+	pop	de		; discard previous entry
 	; show the new assignment
 	push	bc
 	push	de
@@ -1197,278 +1077,35 @@ bootmat3:
 ;
 ; ----------------------------------------------------------------
 ;
-; Install the new drive map into CBIOS
+; Install the new drive map
+;
+; XDPH N is used for drive N.  The HBIOS unit and slice are stored in
+; the XDPH and the DPH table is updated.  The BIOS rebuild routine
+; (DSKBLD) is then called to reallocate the ALV/CSV buffers.  Any that
+; do not fit are dropped by DSKBLD, but this should not happen since
+; we already checked for adequate buffer space during processing
+; above.
 ;
 install:
-	ld	a,(bpmod)	; get BPBIOS mode flag
-	or	a		; set flags
-	jp	nz,instbp	; handle BPBIOS
 	ld	a,(cpmver)	; low byte of CP/M version
 	cp	$30		; CP/M 3.0?
-	jp	nc,instcpm3	; handle CP/M 3.0 or greater
-;
-	; capture CBIOS snapshot and stack frame for error recovery
-	ld	hl,(bioloc)	; start of CBIOS
-	ld	de,$1000	; save it here
-	ld	bc,(biosiz)	; size of CBIOS
-	ldir			; save it
-	ld	(xstksav),sp	; save stack frame
-	; clear CBIOS buffer area
-	ld	hl,(maploc)	; start fill at drive map
-	ld	a,(bioend + 1)	; msb of CBIOS end address to A
-install1:
-	ld	e,0		; fill with null
-	ld	(hl),e		; fill next byte
-	inc	hl		; point to next byte
-	cp	h		; is H == msb of CBIOS end address?
-	jr	nz,install1	; if not, loop
-;
-	; determine the drive map entry count
-	ld	hl,mapwrk
-	ld	c,0
-	ld	b,16
-install2:
-	ld	a,$FF
-	cp	(hl)
-	jr	z,install3
-	ld	e,c		; remember high water mark
-install3:
-	inc	hl
-	inc	hl
-	inc	hl
-	inc	hl
-	inc	c
-	djnz	install2
-	inc	e		; convert from max value to count
-;
-	; record entry count in CBIOS
-	ld	hl,(maploc)	; start of map
-	dec	hl		; backup to entry count
-	ld	(hl),e		; record count
-;
-	; copy map
-	ld	a,e		; A := entry count
-	add	a,a		; multiply by size
-	add	a,a		; ... of entry (4 bytes)
-	ld	c,a		; put in C for count
-	ld	b,0		; msb of count is always zero
-	ld	hl,mapwrk	; source of copy is work map
-	ld	de,(maploc)	; target is CBIOS map loc
-	ldir			; do it
-;
-	; set start of memory allocation heap
-	ld	(heaptop),de	; DE has next byte available
-;
-	; allocate directory buffer
-	ld	hl,SIZ_DBUF	; size of directory buffer
-	call	alloc		; allocate the space
-	jp	c,instovf	; handle overflow error
-	ld	(dirbuf),hl	; ... and save in dirbuf
-;
-dph_init:
-;
-; iterate through drive map to build dph entries dynamically
-;
-	; setup for dph build loop
-	ld	hl,(maploc)	; point to drive map
-	dec	hl		; backup to entry count
-	ld	b,(hl)		; loop drvcnt times
-	ld	c,0		; drive index
-	inc	hl		; bump to start of drive map
-;
-dph_init1:
-	; no DPH if drive not assigned
-	ld	a,(hl)
-	cp	$FF
-	jr	nz,dph_init2
-	ld	de,0		; not assigned, use DPH pointer of zero
-	jr	dph_init3
-;
-dph_init2:
-	ld	a,(hl)		; unit to A
-	push	bc		; save loop control
-	push	hl		; save drive map pointer
-	ld	hl,SIZ_DPH	; size of a DPH structure
-	call	alloc		; allocate space for dph
-	jp	c,instovf	; handle overflow error
-	push	hl		; save DPH location
-	push	hl		; move DPH location
-	pop	de		; ... to DE
-	call	makdph		; make the DPH, unit in A from above
-	pop	de		; restore DPH pointer to DE
-	pop	hl		; restore drive map pointer to HL
-	pop	bc		; restore loop control
-;
-dph_init3:
-	inc	hl		; bump to slice loc
-	inc	hl		; bump to DPH pointer lsb
-	ld	(hl),e		; save lsb
-	inc	hl		; bump to DPH pointer msb
-	ld	(hl),d		; save msb
-	inc	hl		; bump to start of next drive map entry
-	inc	c		; next drive index
-	djnz	dph_init1	; loop as needed
-;
-	; display free memory
-	call	crlf2
-	ld	de,indent
-	call	prtstr
-	ld	hl,(heaplim)	; subtract high water
-	ld	de,(heaptop)	; ... from top of cbios
-	or	a		; ... with cf clear
-	sbc	hl,de		; ... so hl gets bytes free
-	call	prtdecw		; print it
-	ld	de,msgmem	; add description
-	call	prtstr		; and print it
-;
-#if 0
-	call	crlf
-	ld	bc,(heaprem)
-	call	prthexword
-#endif
-;
-	call	drvrst		; perform BDOS drive reset
-;
-	xor	a		; signal success
-	ret			; done
-;
-makdph:
-;
-; make a dph at address in de for dev/unit in a
-;
-	push	de		; save incoming dph address
-;
-	ld	c,a		; save incoming dev/unit
-	ld	a,(unamod)	; get UNA mode flag
+	jr	nc,instcpm3	; handle CP/M 3.0 or greater
+	ld	a,(bpmod)	; get BPBIOS mode flag
 	or	a		; set flags
-	ld	a,c		; restore incoming dev/unit
-	jr	nz,makdphuna	; do UNA mode
-	jr	makdphwbw	; do WBW mode
+	jr	z,install1	; if CBIOS, no flush needed (DSKBLD does it)
 ;
-makdphuna:	; determine appropriate dpb (WBW mode)
-	ld	b,a		; unit num to b
-	ld	c,$48		; una func: get disk type
-	rst	08		; call una
-	ld	a,d		; move disk type to a
+	; write out any pending BPBIOS disk write (BIOS FLUSH)
+	ld	hl,(bioloc)	; start of BIOS jump table
+	ld	de,24 * 3	; offset of FLUSH entry
+	add	hl,de		; HL := FLUSH entry
+	call	jphl		; do it
 ;
-	; derive dpb address based on disk type
-	cp	$40		; ram/rom drive?
-	jr	z,makdphuna1	; handle ram/rom drive if so
-;	cp	$??		; floppy drive?
-;	jr	z,xxxxx		; handle floppy
-	ld	e,4		; assume hard disk
-	jr	makdph0		; continue
-;
-makdphuna1:	; handle ram/rom
-	ld	c,$45		; una func: get disk info
-	ld	de,$9000	; 512 byte buffer *** fix!!! ***
-	rst	08		; call una
-	bit	7,b		; test ram drive bit
-	ld	e,1		; assume rom
-	jr	z,makdph0	; not set, rom drive, continue
-	ld	e,2		; otherwise, must be ram drive
-	jr	makdph0		; continue
-;
-makdphwbw:	; determine appropriate dpb (WBW mode, unit number in A)
-;
-	ld	c,a		; unit number to C
-	ld	b,BF_DIODEVICE	; HBIOS: Report Device Info
-	rst	08		; call HBIOS, return w/ device type in D, physical unit in E
-	ld	a,d		; device type to A
-	cp	DIODEV_MD	; ram/rom?
-	jr	nz,makdph00	; if not, skip ahead to other types
-	ld	a,e		; physical unit number to A
-	ld	e,MID_MDROM	; assume rom
-	cp	$01		; rom?
-	jr	z,makdph0	; yes, jump ahead
-	ld	e,MID_MDRAM	; otherwise ram
-	jr	makdph0		; jump ahead
-makdph00:
-	ld	e,MID_FD144	; assume floppy
-	;cp	DIODEV_FD	; floppy?
-	bit	7,c		; floppy?
-	jr	nz,makdph0	; yes, jump ahead
-	ld	e,MID_RF	; assume ram floppy
-	cp	DIODEV_RF	; ram floppy?
-	jr	z,makdph0	; yes, jump ahead
-	ld	e,MID_HD	; everything else is assumed to be hard disk
-	jr	makdph0		; yes, jump ahead
-;
-makdph0:
-	ld	hl,(dpbloc)	; point to start of dpb table in CBIOS
-	ld	a,e		; get index of target DPB to A
-	add	a,a		; each entry is two bytes
-	call	addhl		; add offset for desired DPB address
-	ld	e,(hl)		; dereference HL
-	inc	hl		; into DE, so DE
-	ld	d,(hl)		; has address of target DPB
-;
-makdph1:
-;
-	; build the dph
-	pop	hl		; hl := start of dph
-	ld	a,8		; size of dph reserved area
-	call	addhl		; leave it alone (zero filled)
-;
-	ld	bc,(dirbuf)	; address of dirbuf
-	ld	(hl),c		; plug dirbuf
-	inc	hl		; ... into dph
-	ld	(hl),b		; ... and bump
-	inc	hl		; ... to next dph entry
-;
-	ld	(hl),e		; plug dpb address
-	inc	hl		; ... into dph
-	ld	(hl),d		; ... and bump
-	inc	hl		; ... to next entry
-	dec	de		; point
-	dec	de		; ... to start
-	dec	de		; ... of
-	dec	de		; ... dpb
-	dec	de		; ... prefix data (cks & als buf sizes)
-	call	makdph2		; handle cks buf, then fall thru for als buf
-	ret	nz		; bail out on error
-;
-makdph2:
-	; DE = address of CKS or ALS buf to allocate
-	; HL = address of field in DPH to get allocated address
-	push	hl		; save DPH field ptr
-	pop	bc		; into BC
-;
-	; HL := alloc size, DE bumped
-	ex	de,hl
-	ld	e,(hl)		; get size to allocate
-	inc	hl		; ...
-	ld	d,(hl)		; ... into HL
-	inc	hl		; and bump DE
-	ex	de,hl
-;
-	; check for size of zero, special case
-	ld	a,h		; check to see
-	or	l		; ... if hl is zero
-	jr	z,makdph3	; if so, jump ahead using hl as address
-;
-	; allocate memory
-	call	alloc		; do the allocation
-	jp	c,instovf	; bail out on overflow
-
-makdph3:
-	; swap hl and bc
-	push	bc		; bc -> (sp)
-	ex	(sp),hl		; (sp) -> hl, hl -> (sp)
-	pop	bc		; (sp) -> bc
-;
-	; save allocated address
-	ld	(hl),c		; save cks/als buf
-	inc	hl		; ... address in
-	ld	(hl),b		; ... dph and bump
-	inc	hl		; ... to next dph entry
-	xor	a		; signal success
-	ret
-;
-;
+install1:
+	call	xdphset		; update XDPHs and DPH table
+	jr	install2	; continue
 ;
 instcpm3:
-	; swicth to sysbnk
+	; switch to sysbnk
 	ld	a,($FFE0)	; get current bank
 	push	af		; save it
 	ld	bc,BC_SYSGET_BNKINFO ; HBIOS Get Bank Info
@@ -1476,150 +1113,165 @@ instcpm3:
 	ld	a,e		; HBIOS User Bank
 	call	$FFF3		; HBIOS BNKSEL
 ;
-	; copy drvmap working copy to CP/M 3 drvtbl
-	ld	hl,(drvtbl)	; get drvtbl address
-	ld	a,(hl)		; deref HL to get DPH0 adr
-	inc	hl		; ...
-	ld	h,(hl)		; ...
-	ld	l,a		; ...
-	ld	(dphadr),hl	; save starting dphadr
-
-	ld	hl,(drvtbl)	; get drive table in HL
-	ld	de,mapwrk	; DE := working drive map
-	ld	b,16
-instc1:
-	ld	a,(de)		; get unit field of mapwrk
-	inc	a		; test for $FF
-	jr	nz,instc2	; if used, do copy
-	xor	a		; zero accum
-	ld	(hl),a		; zero lsb of drvtbl entry adr
-	inc	hl		; move to msb
-	ld	(hl),a		; zero msb of drvtbl entry adr
-	inc	hl		; bump to start of next drvtbl entry
-	inc	de		; bump to next mapwrk entry
-	inc	de		; ...
-	inc	de		; ...
-	inc	de		; ...
-	jr	instc3		; resume loop without copy
-;
-instc2:
-	push	hl		; save drvtbl entry adr
-	push	de		; save mapwrk entry adr
-	ld	de,(dphadr)	; get cur dph adr
-	ld	(hl),e		; save dph adr to drvtbl
-	inc	hl		; ...
-	ld	(hl),d		; ...
-	ex	de,hl		; dph adr to HL
-	pop	de		; restore mapwrk entry adr
-	dec	hl		; backup to unit
-	dec	hl		; ...
-	ld	a,(de)		; get unit from mapwrk
-	ld	(hl),a		; put unit into DPH field
-	inc	de		; bump to slice field of mapwrk
-	inc	hl		; bump to slice field of DPH field
-	ld	a,(de)		; get slice from mapwrk
-	ld	(hl),a		; put slice into DPH field
-;	ld	a,11		; media byte is 11 bytes ahead
-;	call	addhl		; bump HL to media byte adr
-;	or	$FF		; use $FF to signify media change
-;	ld	(hl),a		; set media flag byte
-	inc	de		; bump to next mapwrk entry
-	inc	de		; ...
-	inc	de		; ...
-	pop	hl		; back to drvtbl entry
-	inc	hl		; bump to
-	inc	hl		; ... next drvtbl entry
-instc3:
-	push	hl		; save drvtbl entry adr
-	push	de		; save mapwrk entry adr
-	ld	hl,(dphadr)	; get cur dph address
-	ld	de,$27		; size of xdph
-	add	hl,de		; bump to next dph
-	ld	(dphadr),hl	; save it
-	pop	de		; recover mapwrk entry adr
-	pop	hl		; recover drvtbl entry adr
-	djnz	instc1
+	call	xdphset		; update XDPHs and drvtbl
 ;
 	; switch back to tpabnk
 	pop	af		; recover prev bank
 	call	$FFF3		; HBIOS BNKSEL
 ;
-	; set SCB drive door open flag
-	ld	a,$54		; SCB drive door opened flag
-	ld	(scboff),a	; set offset parm
-	or	$FF		; SCB operation, $FF = set
-	ld	(scbop),a	; set operation parm
-	ld	(scbval),a	; set value parm to $FF
-	ld	c,$31		; get/set system control block
-	ld	de,scbpb	; scb parameter block adr
-	call	bdos
-;
+install2:
+	call	xdphbld		; rebuild disk buffers (BIOS DSKBLD)
 	call	drvrst		; perform BDOS drive reset
-;
 	xor	a		; signal success
 	ret
 ;
-; Install the new drive map into BPBIOS
+; Determines the buffer requirement (CSV/ALV) of the disk unit specified
+; in A.  Buffer sizes are fixed for each media type (except rom/ram)
+; and must match the sizes used by CBIOS/BPBIOS.  For RAM/ROM, the
+; buffer size is derived from the DSM field of the DPB (set by the OS).
+; Buffer size limitations do not apply to CP/M 3, but here we just
+; ignore that.
+; Returns HL = alv size, BC = csv size, Z if ok, NZ if unit is not usable
 ;
-; Drive slot N is used for drive N.  The HBIOS unit and slice are
-; stored in the slot and DPHTBL is updated.  BPBIOS DSKBLD then
-; reallocates the ALV/CSV buffers.  Drives that do not fit in the
-; buffer space (or are invalid) are removed by DSKBLD.
+drvbuf:
+	ld	c,a		; save unit
+	ld	a,(unamod)	; get UNA mode flag
+	or	a		; set flags
+	ld	a,c		; restore unit
+	jr	z,drvbuf2	; do WBW mode
 ;
-instbp:
-	; write out any pending BPBIOS disk write (BIOS FLUSH)
-	ld	hl,(bioloc)	; start of BIOS jump table
-	ld	de,24 * 3	; offset of FLUSH entry
-	add	hl,de		; HL := FLUSH entry
-	call	jphl		; do it
+	; UNA mode, unit number in A
+	ld	b,a		; unit num to b
+	ld	c,$48		; una func: get disk type
+	rst	08		; call una
+	ld	a,d		; move disk type to a
+	cp	$40		; ram/rom drive?
+	jr	nz,drvbufhd	; if not, treat as hard disk
+	ld	c,$45		; una func: get disk info
+	ld	de,unabuf	; 512 byte buffer
+	rst	08		; call una
+	ld	e,MID_MDROM	; assume rom
+	bit	7,b		; test ram drive bit
+	jr	z,drvbufmd	; not set, rom drive, continue
+	ld	e,MID_MDRAM	; otherwise, must be ram drive
+	jr	drvbufmd	; continue
 ;
-	; update drive slots and DPHTBL
-	ld	hl,(bpslt0)	; DPH of first drive slot
-	ld	(dphadr),hl	; save as current slot
-	ld	hl,(bpdtbl)	; BPBIOS DPH pointer table
-	ld	de,mapwrk	; working drive map
-	ld	b,16		; 16 drives
-instbp1:
+drvbuf2:	; WBW mode, unit number in A
+	ld	c,a		; unit number to c
+	ld	b,BF_DIODEVICE	; hbios func: report device info
+	rst	08		; c := attributes, d := type, e := phys unit
+	or	a		; error?
+	ret	nz		; if so, not usable
+	bit	7,c		; floppy?
+	jr	nz,drvbuffd	; if so, handle it
+	ld	a,d		; device type to a
+	cp	DIODEV_MD	; ram/rom disk?
+	jr	z,drvbufm	; if so, handle it
+;
+drvbufhd:	; hard disk (and ram floppy)
+	ld	hl,ALS_HD	; alv size
+	ld	bc,CKS_HD	; csv size
+	xor	a		; signal ok
+	ret
+;
+drvbuffd:	; floppy
+	ld	hl,ALS_FD	; alv size
+	ld	bc,CKS_FD	; csv size
+	xor	a		; signal ok
+	ret
+;
+drvbufm:	; memory disk, physical unit 0 is ram, 1 is rom
+	ld	a,e		; physical unit number
+	ld	e,MID_MDRAM	; assume ram
+	or	a		; ram?
+	jr	z,drvbufmd	; if so, continue
+	ld	e,MID_MDROM	; assume rom
+	dec	a		; rom?
+	ret	nz		; otherwise unknown, not usable
+;
+drvbufmd:	; memory disk, media id in e
+	ld	hl,(bpdpb)	; dpb for media id 1
+	ld	a,(bpdpbz)	; size of one dpb
+	dec	e		; media id 1?
+	call	nz,addhl	; if not, next dpb (media id 2)
+	ld	a,5		; offset of dsm
+	call	addhl		; point to it
+	ld	a,(hl)		; hl := dsm
+	inc	hl		; ...
+	ld	h,(hl)		; ...
+	ld	l,a		; ...
+	srl	h		; divide
+	rr	l		; ... by 8
+	srl	h		; ...
+	rr	l		; ...
+	srl	h		; ...
+	rr	l		; ...
+	inc	hl		; hl := alv size = dsm / 8 + 1
+	ld	bc,0		; no csv
+	xor	a		; signal ok
+	ret
+;
+; Determine the disk buffer space needed for the working drive map.
+; This is the csv/alv buffers of each assigned drive, plus the XDPH
+; if the XDPHs are allocated from the disk buffer space (no fixed
+; XDPHs, first XDPH is zero).  This is not the case for any current BIOS.  Drives that are not usable need no space (they are
+; removed when the drive map is installed).  bufneedn counts only the
+; first B drives (used by /B as it assigns drives).
+; Returns HL = bytes needed
+;
+bufneed:
+	ld	b,ndrvs		; 16 drives
+bufneedn:
+	ld	hl,0		; nothing
+	ld	(bufreq),hl	; ... needed yet
+	ld	hl,mapwrk	; working drive map
+bufneed1:
 	push	bc		; save loop control
-	push	hl		; save DPHTBL entry adr
-	ld	bc,(dphadr)	; BC := DPH of slot
-	ld	a,(bpunit)	; offset of unit in slot
-	call	bpfld		; HL := adr of unit
-	ld	a,(de)		; get unit from drive map
-	ld	(hl),a		; save it in slot
-	push	af		; save unit
-	inc	de		; bump to slice
-	ld	a,(bpslic)	; offset of slice in slot
-	call	bpfld		; HL := adr of slice
-	ld	a,(de)		; get slice from drive map
-	ld	(hl),a		; save it in slot
-	inc	de		; bump
-	inc	de		; ... to next
-	inc	de		; ... drive map entry
-	pop	af		; recover unit
-	pop	hl		; recover DPHTBL entry adr
-	inc	a		; unit $FF (unassigned)?
-	jr	nz,instbp2	; if not, use slot DPH
-	ld	bc,0		; else, DPH pointer is zero
-instbp2:
-	ld	(hl),c		; save DPH pointer
-	inc	hl		; ... in DPHTBL
-	ld	(hl),b		; ... entry
-	inc	hl		; bump to next DPHTBL entry
-	push	hl		; save it
-	ld	hl,(dphadr)	; current slot DPH
-	ld	a,(bpxdsz)	; size of a drive slot
-	call	addhl		; bump to next slot
-	ld	(dphadr),hl	; save it
-	pop	hl		; recover DPHTBL entry adr
+	push	hl		; save map pointer
+	ld	a,(hl)		; unit
+	cp	$FF		; unassigned?
+	jr	z,bufneed3	; if so, no space needed
+	call	drvbuf		; hl := alv size, bc := csv size
+	jr	nz,bufneed3	; if not usable, no space needed
+	add	hl,bc		; hl := buffer space for drive
+	ex	de,hl		; de := buffer space for drive
+	ld	hl,(bpdph0)	; first XDPH
+	ld	a,h		; fixed
+	or	l		; ... XDPHs?
+	ld	hl,(bufreq)	; space needed so far
+	jr	nz,bufneed2	; if fixed XDPHs, no XDPH space
+	ld	a,(bpxdsz)	; else add
+	call	addhl		; ... size of an XDPH
+bufneed2:
+	add	hl,de		; add buffer space for drive
+	ld	(bufreq),hl	; save space needed so far
+bufneed3:
+	pop	hl		; recover map pointer
+	ld	a,4		; size of drive map entry
+	call	addhl		; bump to next
 	pop	bc		; recover loop control
-	djnz	instbp1		; loop as needed
+	djnz	bufneed1	; loop as needed
+	ld	hl,(bufreq)	; return space needed
+	ret
 ;
-	; rebuild BPBIOS disk buffers, A := drives removed
-	ld	hl,(bpdskb)	; BPBIOS DSKBLD address
-	call	jphl		; do it
+; Call the rebuild routine from the extension block, if there is one.
+; It returns the number of drives it removed in A, which is reported.
+; Under CP/M 3, the TPA bank must be selected and the stack must be in
+; common memory (the routine is in common memory and does its own bank
+; switching).
+;
+xdphbld:
+	ld	hl,(bprbld)	; rebuild routine
+	ld	a,h		; check for
+	or	l		; ... zero
+	ret	z		; if none, done
+	call	jphl		; do it, A := drives removed
+;
+; Report the number of drives removed (A), if any
+;
+prtdrp:
 	or	a		; any drives removed?
-	jr	z,instbp3	; if not, skip ahead
+	ret	z		; if not, done
 	push	af		; save count
 	call	crlf2		; formatting
 	ld	de,indent	; indent
@@ -1627,44 +1279,53 @@ instbp2:
 	pop	af		; recover count
 	call	prtdecb		; print it
 	ld	de,msgdrp	; description
-	call	prtstr		; print it
+	jp	prtstr		; print it and return
 ;
-instbp3:
-	call	drvrst		; perform BDOS drive reset
+; Write the working drive map to the XDPHs and DPH table described by
+; bpxdat.  Drive N uses XDPH N.  Under CP/M 3, the
+; system bank must be selected by the caller.
 ;
-	xor	a		; signal success
-	ret
-;
-; Handle overflow error in installation
-;
-instovf:
-	; restore stack frame and CBIOS image
-	ld	sp,(xstksav)	; restore stack frame
-	ld	hl,$1000	; start of CBIOS image buffer
-	ld	de,(bioloc)	; start of CBIOS
-	ld	bc,(biosiz)	; size of CBIOS
-	ldir			; restore it
-	jp	errovf
-;
-; Allocate HL bytes from heap
-; Return pointer to allocated memory in HL
-; On overflow error, C set
-;
-alloc:
-	push	de		; save de so we can use it for work reg
-	ld	de,(heaptop)	; get current heap top
-	push	de		; and save for return value
-	add	hl,de		; add requested space, hl := new heap top
-	jr	c,allocx	; test for cpu memory space overflow
-	ld	de,(heaplim)	; load de with heap limit
-	ex	de,hl		; de=new heaptop, hl=heaplim
-	sbc	hl,de		; heaplim - heaptop
-	jr	c,allocx	; c set on overflow error
-	; allocation succeeded, commit new heaptop
-	ld	(heaptop),de	; save new heaptop
-allocx:
-	pop	hl		; return value to hl
-	pop	de		; recover de
+xdphset:
+	ld	hl,(bpdph0)	; DPH of first XDPH
+	ld	(dphadr),hl	; save as current XDPH
+	ld	hl,(bpdtbl)	; DPH pointer table
+	ld	de,mapwrk	; working drive map
+	ld	b,ndrvs		; 16 drives
+xdphset1:
+	push	bc		; save loop control
+	push	hl		; save DPH table entry adr
+	ld	bc,(dphadr)	; BC := DPH of XDPH
+	ld	a,(bpunit)	; offset of unit in XDPH
+	call	bpfld		; HL := adr of unit
+	ld	a,(de)		; get unit from drive map
+	ld	(hl),a		; save it in XDPH
+	push	af		; save unit
+	inc	de		; bump to slice
+	ld	a,(bpslic)	; offset of slice in XDPH
+	call	bpfld		; HL := adr of slice
+	ld	a,(de)		; get slice from drive map
+	ld	(hl),a		; save it in XDPH
+	inc	de		; bump
+	inc	de		; ... to next
+	inc	de		; ... drive map entry
+	pop	af		; recover unit
+	pop	hl		; recover DPH table entry adr
+	inc	a		; unit $FF (unassigned)?
+	jr	nz,xdphset2	; if not, use XDPH DPH
+	ld	bc,0		; else, DPH pointer is zero
+xdphset2:
+	ld	(hl),c		; save DPH pointer
+	inc	hl		; ... in DPH table
+	ld	(hl),b		; ... entry
+	inc	hl		; bump to next DPH table entry
+	push	hl		; save it
+	ld	hl,(dphadr)	; current XDPH DPH
+	ld	a,(bpxdsz)	; size of an XDPH
+	call	addhl		; bump to next XDPH
+	ld	(dphadr),hl	; save it
+	pop	hl		; recover DPH table entry adr
+	pop	bc		; recover loop control
+	djnz	xdphset1	; loop as needed
 	ret
 ;
 ; Scan drive map table for integrity
@@ -1691,8 +1352,44 @@ valid1:		; outer loop
 	ld	a,4		; 4 bytes per entry
 	call	addhl		; bump to next entry
 	djnz	valid1		; loop until done
+;
+	; check that the new drive map fits in the disk buffer space.
+	; under CP/M 3, the buffers are preallocated (space is zero).
+	ld	a,(modcnt)	; any changes?
+	or	a		; set flags
+	ret	z		; if not, nothing to check
+	call	bufsum		; show space needed, C if it does not fit
+	jp	c,errbuf	; abort if not enough space
 	xor	a		; signal OK
 	ret			; done
+;
+; Print the disk buffer space needed by the working drive map and the
+; space available.  Nothing is printed under CP/M 3, where the buffers
+; are preallocated (space is zero).
+; Returns C if the drive map does not fit, else NC
+;
+bufsum:
+	ld	hl,(bpdbs)	; disk buffer space
+	ld	a,h		; check for
+	or	l		; ... zero (clears carry)
+	ret	z		; if so, nothing to show
+	call	bufneed		; hl := disk buffer space needed
+	call	crlf2		; formatting
+	ld	de,msgbuf1	; "disk buffer bytes: "
+	call	prtstr		; print it
+	call	prtdecw		; needed
+	ld	de,msgbuf2	; " needed, "
+	call	prtstr		; print it
+	ex	de,hl		; de := needed
+	ld	hl,(bpdbs)	; available
+	call	prtdecw		; print it
+	push	de		; save needed
+	ld	de,msgbuf3	; " available"
+	call	prtstr		; print it
+	pop	de		; recover needed
+	or	a		; clear carry
+	sbc	hl,de		; available - needed, C if it does not fit
+	ret
 ;
 valid2:		; setup for inner loop
 	push	hl		; save HL
@@ -1885,16 +1582,16 @@ drvmapu:
 	ld	a,d		; resultant device type to a
 	cp	$40		; RAM/ROM
 	jr	z,drvmapu0	; special case for RAM/ROM
-	ld	de,udevide	; assume IDE
+	ld	de,devide	; assume IDE
 	cp	$41		; IDE?
 	jr	z,drvmapu1	; do compare
-	ld	de,udevppide	; assume PPIDE
+	ld	de,devppide	; assume PPIDE
 	cp	$42		; PPIDE?
 	jr	z,drvmapu1	; do compare
-	ld	de,udevsd	; assume SD
+	ld	de,devsd	; assume SD
 	cp	$43		; SD?
 	jr	z,drvmapu1	; do compare
-	ld	de,udevdsd	; assume DSD
+	ld	de,devdsd	; assume DSD
 	cp	$44		; DSD?
 	jr	z,drvmapu1	; do compare
 	jp	errdev		; error, invalid device name
@@ -1904,12 +1601,12 @@ drvmapu0:
 	ld	a,(unit)	; get unit specified
 	ld	b,a		; unit num to B
 	ld	c,$45		; UNA func: get disk info
-	ld	de,$9000	; 512 byte buffer *** FIX!!! ***
+	ld	de,unabuf	; 512 byte buffer
 	rst	08		; call UNA
 	bit	7,b		; test RAM drive bit
-	ld	de,udevrom	; assume ROM
+	ld	de,devrom	; assume ROM
 	jr	z,drvmapu1	; do compare
-	ld	de,udevram	; assume RAM
+	ld	de,devram	; assume RAM
 	jr	drvmapu1	; do compare
 	jp	errdev		; error, invalid device name
 ;
@@ -1962,6 +1659,7 @@ showall1:	; loop
 	pop	bc		; restore loop control
 	inc	c
 	djnz	showall1
+	call	bufsum		; show disk buffer space
 	or	$FF
 	ret
 ;
@@ -2061,83 +1759,98 @@ drvrst:
 ; Print device mnemonic based on device number in A
 ;
 prtdev:
-	ld	e,a		; stash incoming device num in E
+;
+; print the device mnemonic and unit number for disk unit in a
+; destroy no registers other than a
+;
+; this is kept as close as possible to PDEV in the CBIOS.
+;
+	push	bc		; preserve bc
+	push	de		; preserve de
+	push	hl		; preserve hl
+;
+	ld	e,a		; stash incoming unit in e
 	ld	a,(unamod)	; get UNA mode flag
 	or	a		; set flags
-	ld	a,e		; put device num back
-	jr	nz,prtdevu	; print device in UNA mode
-	ld	b,BF_DIODEVICE	; hbios func: diodevice
-	ld	c,a		; unit to C
-	rst	08		; call hbios, D := device, E := unit
-	push	de		; save results
-	ld	a,d		; device to A
-	and	$1F		; mask out undesired bits
-	push	hl		; save HL
-	add	a,a		; multiple A by two for word table
-	ld	hl,devtbl	; point to start of device name table
-	call	addhl		; add A to hl to point to table entry
-	ld	a,(hl)		; dereference hl to loc of device name string
-	inc	hl		;   ...
-	ld	d,(hl)		;   ...
-	ld	e,a		;   ...
-	call	prtstr		; print the device nmemonic
-	pop	hl		; restore HL
-	pop	de		; get device/unit data back
-	ld	a,e		; device id to a
-	call	prtdecb		; print it
-	ret			; done
+	ld	a,e		; put unit back
+	jr	z,prtdevw	; do WBW mode
 ;
-prtdevu:
-	push	bc
-	push	de
-	push	hl
-;
-	; UNA mode version of print device
-	ld	b,a		; B := unit num
+prtdevu:	; UNA mode
+	ld	b,a		; b := unit num
 	push	bc		; save for later
-	ld	c,$48		; UNA func: get disk type
-	rst	08		; call UNA
-	ld	a,d		; disk type to A
-	pop	bc		; get unit num back in C
+	ld	c,$48		; una func: get disk type
+	rst	08		; call una
+	ld	a,d		; disk type to a
+	pop	bc		; recover unit num in b
 ;
 	; pick string based on disk type
-	cp	$40		; RAM/ROM?
+	cp	$40		; ram/rom?
 	jr	z,prtdevu1	; if so, handle it
-	cp	$41		; IDE?
-	ld	de,udevide	; load string
-	jr	z,prtdevu2	; if IDE, print and return
-	cp	$42		; PPIDE?
-	ld	de,udevppide	; load string
-	jr	z,prtdevu2	; if PPIDE, print and return
-	cp	$43		; SD?
-	ld	de,udevsd	; load string
-	jr	z,prtdevu2	; if SD, print and return
-	cp	$44		; DSD?
-	ld	de,udevdsd	; load string
-	jr	z,prtdevu2	; if DSD, print and return
-	ld	de,udevunk	; load string for unknown
-	jr	prtdevu2	; and print it
+	ld	de,devide	; ide string
+	cp	$41		; ide?
+	jr	z,prtdevu2	; if so, print it
+	ld	de,devppide	; ppide string
+	cp	$42		; ppide?
+	jr	z,prtdevu2	; if so, print it
+	ld	de,devsd	; sd string
+	cp	$43		; sd?
+	jr	z,prtdevu2	; if so, print it
+	ld	de,devdsd	; dsd string
+	cp	$44		; dsd?
+	jr	z,prtdevu2	; if so, print it
+	ld	de,devunk	; otherwise, unknown
+	jr	prtdevu2	; print it
 ;
-prtdevu1:
-	; handle RAM/ROM
+prtdevu1:	; handle ram/rom
 	push	bc		; save unit num
-	ld	c,$45		; UNA func: get disk info
-	ld	de,$9000	; 512 byte buffer *** FIX!!! ***
-	rst	08		; call UNA
-	bit	7,b		; test RAM drive bit
-	pop	bc		; restore unit num
-	ld	de,udevrom	; load string
-	jr	z,prtdevu2	; print and return
-	ld	de,udevram	; load string
-	jr	prtdevu2	; print and return
+	ld	c,$45		; una func: get disk info
+	ld	de,unabuf	; 512 byte buffer
+	rst	08		; call una
+	bit	7,b		; test ram drive bit
+	pop	bc		; recover unit num
+	ld	de,devrom	; assume rom
+	jr	z,prtdevu2	; if so, print it
+	ld	de,devram	; else ram
 ;
 prtdevu2:
-	call	prtstr		; print the device nmemonic
-	ld	a,b		; get the unit num back
-	call	prtdecb		; append it
-	pop	hl
-	pop	de
-	pop	bc
+	call	prtstr		; print the device mnemonic
+	ld	a,b		; load unit num
+	jr	prtdevx		; print it and return
+;
+prtdevw:	; WBW mode
+	push	af		; save unit
+	call	gettag		; de := device tag
+	call	prtstr		; print the device mnemonic
+	pop	af		; recover unit
+	ld	c,a		; unit to c
+	ld	b,BF_DIODEVICE	; hbios func: report device info
+	rst	08		; call hbios, e := device number
+	ld	a,e		; load device number
+;
+prtdevx:
+	call	prtdecb		; print unit number
+	pop	hl		; recover hl
+	pop	de		; recover de
+	pop	bc		; recover bc
+	ret
+;
+; Get the driver tag (device name, e.g., "IDE") of the HBIOS disk unit
+; in A as a null terminated string.  "???" if it can not be determined.
+; Returns DE = tag string
+;
+gettag:
+	ld	e,a		; unit to e
+	ld	bc,BC_SYSGET_DIOTAG ; hbios func: get disk unit tag
+	ld	hl,tagbuf	; buffer for tag
+	rst	08		; call hbios, b := tag length
+	ld	de,devunk	; assume unknown
+	or	a		; success?
+	ret	nz		; if not, return unknown
+	ld	hl,tagbuf	; start of tag
+	ld	a,b		; tag length
+	call	addhl		; point to terminating '$'
+	ld	(hl),0		; replace with null
+	ld	de,tagbuf	; return tag
 	ret
 ;
 ; Check that specified drive num is valid
@@ -2632,23 +2345,6 @@ cbios:
 	call	addhl		; determine specific function address
 	jp	(hl)		; invoke CBIOS
 ;
-; Routine to call CPM3 BIOS routines via BDOS
-; function 50.
-;
-xbios:
-	ld	(biofnc),a	; set BIOS function
-	ld	c,50		; direct BIOS call function
-	ld	(dereg),de	; set DE parm
-	ld	de,biospb	; BIOS parameter block
-	jp	bdos		; invoke BDOS
-;
-biospb:
-biofnc	.db	0		; BIOS function
-areg	.db	0		; A register
-bcreg	.dw	0		; BC register
-dereg	.dw	0		; DE register
-hlreg	.dw	0		; HL register
-;
 ; Add the value in A to HL (HL := HL + A)
 ;
 addhl:
@@ -2720,8 +2416,8 @@ errnoa:	; No A: drive assignment
 	ld	de,msgnoa
 	jr	err
 ;
-errovf:	; CBIOS disk buffer overflow
-	ld	de,msgovf
+errbuf:	; Not enough disk buffer space for new drive map
+	ld	de,msgbfx
 	jr	err
 ;
 errdos:	; handle BDOS errors
@@ -2750,13 +2446,8 @@ err2:	; without the string
 ;
 ;
 bioloc	.dw	0		; CBIOS starting address
-bioend	.dw	0		; CBIOS ending address
-biosiz	.dw	0		; CBIOS size (in bytes)
-maploc	.dw	0		; location of CBIOS drive map table
-dpbloc	.dw	0		; location of CBIOS DPB map table
 cpmver	.dw	0		; CP/M version
-drvtbl	.dw	0		; CP/M 3 drive table address
-dphadr	.dw	0		; CP/M 3 working value for DPH
+dphadr	.dw	0		; working XDPH DPH
 ;
 drives:
 dstdrv	.db	0		; destination drive
@@ -2772,24 +2463,29 @@ drvnum	.db	0		; temp storage for current drive number
 atrmask	.db	0		; device attributes mask before compare
 atrcomp	.db	0		; device attributes compare to
 slicec	.db	1		; number of slices to assign for each volume
-slicmem	.dw	280		; memory to allocate to next slice assigment
 ;
 col	.db	0		; current screen column
 ;
 unamod	.db	0		; $FF indicates UNA UBIOS active
 bpmod	.db	0		; $FF indicates BPBIOS active
 modcnt	.db	0		; count of drive map modifications
+bootovf	.db	0		; $FF if /B ran out of disk buffer space
 ;
-; Local copy of BPBIOS extension block (after the version byte)
+; Local copy of the extension block (after the version byte), from
+; BPBIOS (BPX) or CBIOS/CP/M 3 (CBX).  Same layout for all of them.
 ;
 bpxdat:
 bpdtbl	.dw	0		; DPH pointer table (DPHTBL)
-bpslt0	.dw	0		; DPH address of first drive slot
-bpxdsz	.db	0		; size of a drive slot
-bpndrv	.db	0		; number of drive slots
+bpdph0	.dw	0		; DPH address of first XDPH
+bpxdsz	.db	0		; size of an XDPH
+bpndrv	.db	0		; number of XDPHs
 bpunit	.db	0		; offset of HBIOS unit from DPH (signed)
 bpslic	.db	0		; offset of HBIOS slice from DPH (signed)
-bpdskb	.dw	0		; DSKBLD routine address
+bprbld	.dw	0		; rebuild routine address (0 = none)
+bpdbs	.dw	0		; disk buffer space (0 = preallocated, CP/M 3)
+bpdpb	.dw	0		; DPB for media id 1 (MID_MDROM), in media id order
+bpdpbz	.db	0		; size of one DPB entry
+bpdmap	.dw	0		; character device map (0 = none)
 bpxsiz	.equ	$ - bpxdat	; size of extension block data
 ;
 srcptr	.dw	0		; source pointer for copy
@@ -2798,72 +2494,34 @@ tmpent	.fill	4,0		; space to save a table entry
 tmpstr	.fill	17,0		; temporary string of up to 16 chars, zero term
 namestr	.fill	17,0		; storage for a device name string of up to 16 chars, zero term
 ;
-heaptop	.dw	0		; current address of top of heap memory
-heaplim	.dw	0		; heap limit address
-heaprem	.dw	$7FFF		; estimate of heap remaining, (before allocate)
 ;
-dirbuf	.dw	0		; directory buffer location
-;
-scbpb:	; BDOS SCB get/set parm block
-scboff	.db	$54		; media open door flag
-scbop	.db	$FF		; set a byte
-scbval	.dw	$FF		; value to set
+bufreq	.dw	0		; disk buffer space needed (bufneed)
 ;
 mapwrk	.fill	(4 * 16),$FF	; working copy of drive map
 mapadr	.dw	mapwrk		; working pointer into mapwrk used by /B=
 ;
-devtbl:				; device table
-	.dw	dev00, dev01, dev02, dev03
-	.dw	dev04, dev05, dev06, dev07
-	.dw	dev08, dev09, dev10, dev11
-	.dw	dev12, dev13, dev14, dev15
-	.dw	dev16, dev17, dev18, dev19
+devunk	.db	"???",0		; unknown device name
+tagbuf	.fill	16,0		; driver tag from HBIOS (DIOTAG)
 ;
-devunk	.db	"?",0
-dev00	.db	"MD",0
-dev01	.db	"FD",0
-dev02	.db	"RAMF",0
-dev03	.db	"IDE",0
-dev04	.db	"ATAPI",0
-dev05	.db	"PPIDE",0
-dev06	.db	"SD",0
-dev07	.db	"PRPSD",0
-dev08	.db	"PPPSD",0
-dev09	.db	"HDSK",0
-dev10	.db	"PPA",0
-dev11	.db	"IMM",0
-dev12	.db	"SYQ",0
-dev13	.db	"CHUSB",0
-dev14	.db	"CHSD",0
-dev15	.db	"USB",0
-dev16	.db	"ESPSD",0
-dev17	.db	"SCSI",0
-dev18	.db	"I2CEE",0
-dev19	.equ	devunk
-;
-devcnt	.equ	20		; 19 device types defined
-;
-udevram		.db	"RAM",0
-udevrom		.db	"ROM",0
-udevide		.db	"IDE",0
-udevppide	.db	"PPIDE",0
-udevsd		.db	"SD",0
-udevdsd		.db	"DSD",0
-udevunk		.db	"UNK",0
+devram		.db	"RAM",0
+devrom		.db	"ROM",0
+devide		.db	"IDE",0
+devppide	.db	"PPIDE",0
+devsd		.db	"SD",0
+devdsd		.db	"DSD",0
 ;
 stksav	.dw	0		; stack pointer saved at start
-xstksav	.dw	0		; temp stack save for error recovery
 	.fill	stksiz,0	; stack
 stack	.equ	$		; stack top
 ;
 ; Messages
 ;
 indent	.db	"   ",0
-msgban1	.db	"ASSIGN v2.8 for RomWBW CP/M ",0
+msgban1	.db	"ASSIGN v3.0 for RomWBW CP/M ",0
 msg22	.db	"2.2",0
 msg3	.db	"3",0
 msgbp	.db	"2.2 (BPBIOS)",0
-msbban2	.db	", 04-Dec-2026",0
+msbban2	.db	", 11-Dec-2026",0
 msghb	.db	" (HBIOS Mode)",0
 msgub	.db	" (UBIOS Mode)",0
 msgban3	.db	"Copyright 2026, Wayne Warthen, GNU GPL v3",0
@@ -2871,7 +2529,7 @@ msguse	.db	"Usage: ASSIGN D:[=[{D:|<device>[<unitnum>]:[<slicenum>]|<unit>.<slic
 	.db	"  ex. ASSIGN           (display all active assignments)",13,10
 	.db	"      ASSIGN /?        (display version and usage)",13,10
 	.db	"      ASSIGN /L        (display all known devices)",13,10
-	.db	"      ASSIGN /B=OPTS   (perform assignment based on options)",13,10
+	.db	"      ASSIGN /B=<OPTS> (perform assignment based on options)",13,10
 	.db	"      ASSIGN C:        (display assignment for C:)",13,10
 	.db	"      ASSIGN C:=D:     (swaps C: and D:)",13,10
 	.db	"      ASSIGN C:=FD0:   (assign C: to floppy unit 0)",13,10
@@ -2888,12 +2546,14 @@ msgswp	.db	"Invalid drive swap request",0
 msgdev	.db	"Invalid device name or unit number (ASSIGN /L for device list)",0
 msgslc	.db	"Specified device does not support slices",0
 msgnum	.db	"Unit or slice number invalid",0
-msgovf	.db	"Disk buffer exceeded in CBIOS, aborted",0
 msgtyp	.db	"Only hard drive devices can be reassigned",0
 msgint	.db	"Multiple drive letters reference one filesystem, aborting!",0
 msgnoa	.db	"Drive A: is unassigned, aborting!",0
 msgdos	.db	"DOS error, return code=0x",0
-msgmem	.db	" Disk Buffer Bytes Free",0
+msgbuf1	.db	"   Disk Buffer Bytes: ",0
+msgbuf2	.db	" Needed, ",0
+msgbuf3	.db	" Available",0
+msgbfx	.db	"Insufficient disk buffer space, aborting!",0
 msgdrp	.db	" drive(s) unassigned, not enough disk buffer space",0
 msgasn	.db	"\r\n   Device:Slice     Unit.Slice"
 	.db	"\r\n   ---------------  ----------",0
@@ -2901,5 +2561,10 @@ msglst	.db	"\r\n   Unit        Device"
 	.db	"\r\n   ----------  ------------",0
 ;
 modsize	.equ	$ - start
+;
+; 512 byte buffer for UNA get disk info, just past the end of the
+; relocated image (not part of the image)
+;
+unabuf	.equ	$
 ;
 	.end

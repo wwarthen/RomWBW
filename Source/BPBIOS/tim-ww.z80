@@ -51,7 +51,7 @@ TIME:
 RDCLK:
 	PUSH	DE		; Save the final destination
 	LD	HL,TIMBUF	; Point HL to temp buf
-	LD	B,20H		; HBIOS function to read RTC
+	LD	B,BF_RTCGETTIM	; HBIOS function to read RTC
 	RST	08		; Do it
 	LD	HL,TIMBUF	; Setup HL as source
 	POP	DE		; And recover final destination
@@ -81,7 +81,7 @@ WRCLK:
 	LD	BC,6		; For 6 bytes
 	LDIR			; Do it, time buffer now ready
 	LD	HL,TIMBUF	; Point to time buffer
-	LD	B,21H		; Set clock function
+	LD	B,BF_RTCSETTIM	; Set clock function
 	RST	08		; Do it via HBIOS
 	
 	LD	BC,DCNTR	; BC must point to countdown timer on return

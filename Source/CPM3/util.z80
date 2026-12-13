@@ -7,6 +7,7 @@
 	public	bcd2bin, bin2bcd
 	
 	cseg
+	include	hbios.z80	; HBIOS equates
 
 addhla:
 	add	a,l
@@ -72,7 +73,7 @@ cin:
 	push	bc
 	push	de
 	push	hl
-	ld	bc,0080h
+	ld	bc,BF_CIOIN * 256 + CIO_CONSOLE
 	rst	08
 	ld	a,e
 	pop	hl
@@ -88,7 +89,7 @@ cout:
 	push	de
 	push	hl
 	ld	e,a
-	ld	bc,0180h
+	ld	bc,BF_CIOOUT * 256 + CIO_CONSOLE
 	rst	08
 	pop	hl
 	pop	de

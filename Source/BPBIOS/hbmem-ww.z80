@@ -1,0 +1,127 @@
+;::::::::::::::::::::::::::::::::::::::::::::::::**************************
+; HBIOS Memory Interface Routines		 **  Hardware Dependent  **
+; Retro-Brew Hardware with RomWBW HBIOS		 **************************
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+;
+; Bank number setup and memory management (move) functions using RomWBW
+; HBIOS.  The HBIOS equates are in HBIOS.Z80.
+;
+; 1.3 - 11 Dec 26 - Split from HBIOS.Z80, which is now equates only.	WW
+; 1.2 - 05 Dec 26 - Bank numbers set by HB_BNKFIX, SELMEM hook simplified	WW
+; 1.1 - 05 Dec 26 - HBIOS invoked via RST 08 throughout BPBIOS.	WW
+; 1.0 - 03 Dec 26 - Initial release.				WW
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+;
+; BPBIOS invokes HBIOS with RST 08 rather than CALL HB_INVOKE (saves
+; 2 bytes per call).  The RST 08 vector at 0008H is set up in the TPA
+; bank by ROMLDR (or the CP/M 2.2 CBIOS before LDSYS), and copied to
+; the system bank page zero at the start of CBOOT in banked builds.
+;
+	CSEG
+
+
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; HB_BNKFIX - Set the BPBIOS bank numbers from HBIOS.
+;
+; The bank numbers depend on the amount of RAM, so they cannot be
+; built into the image (the values in the configuration area are only
+; placeholders).  The TPA bank is the HBIOS user bank, the system bank
+; is just below it, and RAMBNK/MAXBNK are one below that (reserved, not
+; used now that the RAM disk is accessed through HBIOS).
+;
+; This also points jump table entry 27 at the real SELMEM, so the
+; initial SELMEM hook below only runs once.  It is called from the
+; hook (when LDSYS loads the system) and again at the start of CBOOT.
+; Uses AF,BC,DE,HL.
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+HB_BNKFIX:
+	LD	BC,BC_SYSGET_BNKINFO	; HBIOS Func: Get Bank Info
+	RST	08		; D := HBIOS bank, E := user (TPA) bank
+	LD	A,D
+	LD	(HB_BNKBIOS),A	; HBIOS bank (deblocker and disk driver)
+	LD	A,E
+	LD	(TPABNK),A	; TPA bank
+	DEC	A
+	LD	(SYSBNK),A	; System bank
+	DEC	A
+	LD	(RAMBNK),A	; RAM disk bank (reserved)
+	LD	(MAXBNK),A	; Highest bank
+	LD	HL,SELMEM	; Later SELMEM calls
+	LD	(BIOSJT+(27*3)+1),HL	; ..go to the real SELMEM
+	RET
+
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; HB_SELMEM - Initial SELMEM entry (jump table entry 27).
+;
+; LDSYS loads the unbanked part of the new system, calls its SELMEM
+; with the TPA bank from the image, and then uses TPABNK/SYSBNK from
+; the image to move the banked parts into the system bank before it
+; cold boots.  That is before CBOOT runs, so the bank numbers are set
+; here, on the first SELMEM call.  The bank LDSYS asks for is the TPA
+; bank, so that is the bank selected.
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+HB_SELMEM:
+	PUSH	BC
+	PUSH	DE
+	PUSH	HL
+	CALL	HB_BNKFIX	; Set bank numbers, install real SELMEM
+	POP	HL
+	POP	DE
+	POP	BC
+	LD	A,(TPABNK)	; Select the TPA bank
+	JP	SELMEM		; ..using the normal SELMEM
+	
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+; Move Data - Possibly between banks.  This resembles CP/M 3, but
+;  usage of the HL and DE registers is reversed.
+; Enter: HL = Source Address
+;	 DE = Destination Address
+;	 BC = Number of bytes to move
+; Exit : None
+; Uses : AF,BC,DE,HL
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+HB_MOVE:
+	LD	A,(MV_SRCBNK)
+	LD	(HB_SRCBNK),A
+	LD	A,(MV_DSTBNK)
+	LD	(HB_DSTBNK),A
+	CALL	HB_BNKCPY
+	PUSH	HL
+	LD	HL,(TPABNK)	; Get TPA Bank #
+	LD	H,L		; .to both H and L
+	LD	(MV_SRCBNK),HL	; ..set Source & Destination Bank # to TPA
+	POP	HL
+	RET
+
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+;	Set Banks for Inter-Bank Xfer.  Save all Registers.
+;  B = Destination Bank, C = Source Bank
+;::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+HB_XMOVE:
+	  IF HB_DEBUG AND FALSE
+	CALL	PRTSTRD
+	DEFB	'[HB_XMOVE: $'
+	CALL	PRTHEXWORD
+	CALL	PRTSTRD
+	DEFB	']',CR,LF,'$'
+	  ENDIF
+
+	LD	(MV_SRCBNK),BC
+	RET
+
+;
+;==================================================================================================
+;   HBIOS INITIALIZATION
+;==================================================================================================
+;
+	CSEG
+
+MV_SRCBNK:	DEFS	1	; Move Source Bank #
+MV_DSTBNK:	DEFS	1	; Move Destination Bank #
+HB_BNKBIOS:	DEFS	1	; Bank id of HBIOS bank
+HB_DSKBUF:	DEFS	2	; Address of physical disk buffer in HBIOS bank
+

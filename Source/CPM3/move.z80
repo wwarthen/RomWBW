@@ -1,15 +1,16 @@
 	title 'bank & move module for CP/M3 linked BIOS'
 
 	cseg
+	include	hbios.z80	; HBIOS equates
 
 	public	?move,?xmove,?bank,?bnkxlt
 	public	?mvinit,@hbbio,@hbusr
 	extrn 	@cbnk
 	
 ?mvinit:
-	ld	bc,0F8F2h	; HBIOS GET BNKINFO
+	ld	bc,BC_SYSGET_BNKINFO	; HBIOS GET BNKINFO
 	;rst	08		; D: BIOS Bank, E: User Bank
-	call	0FFF0h		; D: BIOS Bank, E: User Bank
+	call	HB_INVOKE	; D: BIOS Bank, E: User Bank
 	ld	a,d
 	ld	(@hbbio),a
 	ld	a,e
@@ -41,18 +42,18 @@ xbnkmov:
 	ld	(movtyp),a	; clear move type flag
 	ld	a,(srcbnk)
 	call	?bnkxlt
-	ld	(0FFE4h),a
+	ld	(HB_SRCBNK),a
 	ld	a,(dstbnk)
 	call	?bnkxlt
-	ld	(0FFE7h),a
+	ld	(HB_DSTBNK),a
 	ex	de,hl		; swap address regs for call
-	call	0FFF6h		; HBIOS BNKCPY
+	call	HB_BNKCPY	; HBIOS BNKCPY
 	ex	de,hl		; next addresses in same regs
 	ret
 
 ?bank:
 	call	?bnkxlt		; xlat to HBIOS bank id
-	jp	0FFF3h		; do it and return
+	jp	HB_BNKSEL	; do it and return
 
 ;
 ; Convert from CPM3 bank id to HBIOS bank id.

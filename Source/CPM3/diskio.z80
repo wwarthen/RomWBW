@@ -60,133 +60,32 @@ bell	equ 7
     ; All DPH entries below are generic.  They are updated during
     ; boot to point to available HBIOS disk unit/slices dynamically.
 
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph0:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
+    ; Extended DPH macro.  Generates one extended DPH.  The HBIOS disk
+    ; unit, slice and LBA offset follow the standard (25 byte) DPH, like
+    ; the RomWBW CBIOS and BPBIOS.  The standard relative drive/type bytes
+    ; in front of the DPH are not used (@rdrv is not used, the HBIOS disk
+    ; unit is taken from xd_unit).
 
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph1:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
+xd_unit		equ	25		; HBIOS disk unit (offset from DPH)
+xd_slice	equ	26		; HBIOS slice
+xd_lba		equ	27		; LBA offset of slice (4 bytes)
 
+xdph	  macro	n
 	dw	dsk$write
 	dw	dsk$read
 	dw	dsk$login
 	dw	dsk$init
+	db	0,0		; Standard unit/type (not used)
+dph&n:	dph	0,dpb$max	; DPB filled in at disk login
 	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph2:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
+	dw	0, 0		; LBA Offset filled in at disk login
+	  endm
 
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph3:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph4:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph5:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph6:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph7:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph8:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph9:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph10:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph11:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph12:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph13:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph14:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
-
-	dw	dsk$write
-	dw	dsk$read
-	dw	dsk$login
-	dw	dsk$init
-	db	0FFh,0FFh	; HBIOS Disk Unit/Slice (filled in at boot)
-dph15:	dph	0,dpb$max	; Real DPB filled in at disk login
-	dw	0, 0		; LBA Offset
+dphidx	aset	0
+	rept	16
+	xdph	%dphidx
+dphidx	aset	dphidx + 1
+	endm
 
 	cseg	; DPB must be resident
 
@@ -199,7 +98,6 @@ dpb$max:
 	dw  	1024 - 1	; drm: dir entries - 1
 	db  	11111111b	; al0: dir blk bit map, first byte
 	db  	00000000b	; al1: dir blk bit map, second byte
-	;dw  	64		; cks: directory check vector size - 256 / 4
 	dw  	256		; cks: directory check vector size - 1024 / 4
 	dw  	0		; off: reserved tracks = 16 trks * (16 trks * 16 heads * 16 secs * 512 bytes) = 128k
 	db	2		; psh: 2 for 512 byte sectors
@@ -347,6 +245,8 @@ dpb$hdnew:	; 8MB Hard Disk Drive (new format)
 	db	2		; psh: 2 for 512 byte sectors
 	db	3		; phm: (512 / 128) - 1
 
+nmedia	equ	($ - dpb$start) / dpb$sz	; number of media ids in table
+
 	dseg	; rest is banked
 
 
@@ -363,10 +263,10 @@ dsk$init:
 	; ahead and update both DPBs anyway.  It causes no harm since
 	; inactive RAM/ROM disk will never be accessed.
 
-	ld	hl,1DFh			; ROM disk bank cnt in HCB
+	ld	hl,HCB_LOC + HCB_ROMD_BNKS	; ROM disk bank cnt in HCB
 	ld	ix,dpb$rom		; address of ROM Disk DPB
 	call	dsk$init1		; fix it up
-	ld	hl,1DDh			; RAM dsik bank cnt in HCB
+	ld	hl,HCB_LOC + HCB_RAMD_BNKS	; RAM dsik bank cnt in HCB
 	ld	ix,dpb$ram		; address of RAM Disk DPB
 	call	dsk$init1		; fix it up
 	ret				; done
@@ -453,12 +353,13 @@ dsk$login:
 	;call	cout
 
 	ld	(curdph),de		; save working DPH
-	ex	de,hl			; DPH adr to HL
-	dec	hl			; point to slice
+	ld	hl,xd_unit		; point
+	add	hl,de			; ... to disk unit
+	ld	c,(hl)			; get unit
+	inc	hl			; point to slice
 	ld	a,(hl)			; get slice
 	ld	(slice),a		; save it
-	dec	hl			; point to disk unit
-	ld	a,(hl)			; get unit
+	ld	a,c			; unit
 	ld	(unit),a		; save it
 	inc	a			; 0FFh -> 000h
 	jp	z,err_ret		; bail out on no disk mapped here
@@ -474,7 +375,7 @@ media:
 	ld	d,a
 	ld	a,(slice)		; and slice
 	ld	e,a
-	call	0FFF0H			; HBIOS call
+	call	HB_INVOKE		; HBIOS call
 
 	; Check errors from the Function
 	cp	ERR_NOUNIT		; compare to no unit error
@@ -499,16 +400,20 @@ media8:
 
 media9:
 	; Locate DPB corresponding to media id
+	ld	a,(medid)		; get media id
+	dec	a			; media id 1..nmedia -> 0..nmedia-1
+	cp	nmedia			; in range? (also catches MID_NONE)
+	jp	nc,err_media		; unknown media, handle err
+	inc	a			; back to 1..nmedia for loop count
 	ld	hl,dpb$start - dpb$sz
 	ld	de,dpb$sz
-	ld	a,(medid)		; get media id
 	ld	b,a			; to loop count
 media10:
 	add	hl,de			; next dpb
 	djnz	media10			; loop as needed
 
 	; Stuff DPB ptr (HL) and LBA offset into DPH
-	; DPH: DPB @ +12, LBA @ +25
+	; DPH: DPB @ +12, LBA @ +27 (xd_lba)
 	ld	de,(curdph)		; load DPH pointer
 	ex	de,hl			; de = DPB adr, hl = DPH adr
 	push	de			; save DPB adr
@@ -518,7 +423,7 @@ media10:
 	ld	(hl),e			; update LSB
 	inc	hl			; point to MSB
 	ld	(hl),d			; update MSB
-	ld	de,12			; 12 more bytes to LBA
+	ld	de,xd_lba-13		; 14 more bytes to LBA
 	add	hl,de			; HL points to LBA offset field
 	ld	de,lba			; DE points to LBA offset
 	ex	de,hl			; swap for copy
@@ -567,7 +472,7 @@ dsk$rw:
 dsk$rw$retry:
 	; Get LBA offset from DPH to DE:HL
 	ld	hl,(curdph)		; HL := DPH adr
-	ld	de,25			; LBA value adr
+	ld	de,xd_lba		; LBA value adr
 	add	hl,de			; HL := LBA offset
 	ld	e,(hl)			; lobyte of loword
 	inc	hl			; bump
@@ -622,13 +527,17 @@ dsk$rw9:
 	ld	a,(@dbnk)		; destination bank
 	call	?bnkxlt			; xlat to HBIOS
   else
-	ld	a,(0FFE0H)		; get current bank
+	ld	a,(HB_CURBNK)		; get current bank
   endif
 	ld	(bank),a
+	push	hl			; save loword of sector address
+	ld	hl,(curdph)		; DPH adr
+	ld	bc,xd_unit		; offset of HBIOS disk unit
+	add	hl,bc			; point to it
+	ld	c,(hl)			; C := disk unit
+	pop	hl			; recover loword of sector address
 	ld	a,(func)		; get HBIOS func code
 	ld	b,a			; put in B
-	ld	a,(@rdrv)		; get disk unit
-	ld	c,a			; put in C
 	;jr	dsk$io			; fall thru to dsk$io!
 
 dsk$io:
@@ -638,7 +547,7 @@ dsk$io:
 	; Seek to requested sector in DE:HL
 	push	bc			; save func & unit
 	ld	b,BF_DIOSEEK		; HBIOS func: seek
-	call	0FFF0h			; do it
+	call	HB_INVOKE		; do it
 	pop	bc			; recover func & unit
 	jp	nz,err_diskio		; handle error
 
@@ -647,7 +556,7 @@ dsk$io:
 	ld	hl,(dma)		; read into info sec buffer
 	ld	a,(bank)		; HBIOS DMA bank
 	ld	d,a			; put in D
-	call	0FFF0h			; do it
+	call	HB_INVOKE		; do it
 	jp	nz,err_diskio		; handle error
 	xor	a			; signal success
 	ret				; and done
@@ -714,6 +623,9 @@ err_nodisk:
 err_noslice:
 	ld	hl,str_err_noslice
 	jr	err_perm
+err_media:
+	ld	hl,str_err_media
+	jr	err_perm
 err_perm:
 	call	prt_err
 	jr	err_ret
@@ -752,6 +664,7 @@ err_ret:
 str_err_retry	db	", Retry (Y/N)?",0
 str_err_nodisk	db	", No disk",0
 str_err_noslice	db	", No slice",0
+str_err_media	db	", Unknown media",0
 str_err_diskio	db	", Disk I/O",0
 str_err_rdonly	db	", Read Only",0
 str_err_prefix	db	13,10,"BIOS Error: ",0

@@ -1,8 +1,8 @@
 ;**************************************************************************
 ;    SELRWD - Select Physical Driver for Disk IO
 ;
-; 2.0 - 03 Dec 26 - All drivers routed to HBIOS disk driver.  Removed
-;		floppy format handling.  SETPARMS uses DPB values.	WW
+; 2.1 - 07 Dec 26 - Logged-in test uses DPB pointer, not media ID.	WW
+; 2.0 - 03 Dec 26 - All drivers routed to HBIOS disk driver.
 ; 1.4 - 23 Aug 01 - Cleaned up for GPL release.				HFB
 ; 1.3 -  6 Aug 95 - Set flag in FDC-xx if Side-By-Sctr Continuous as
 ;		special case where Head is 0 on both sides.		HFB
@@ -31,10 +31,11 @@ SELDKV:
 	OR	L		; Any drive defined here?
 	RET	Z		; ..Return w/Select Error if not
 	LD	(SEKDPH),HL	; Save for future use
-	LD	A,XD_MEDIA	; Offset to media ID in drive slot
+	LD	A,DPH_DPB	; Offset to DPB pointer in DPH
 	CALL	ADDAHL
-	LD	A,(HL)		; Get it
-	OR	A		; Media known (drive logged in before)?
+	LD	A,(HL)
+	INC	HL
+	OR	(HL)		; DPB attached (drive logged in before)?
 	JR	Z,SELDK1	; ..if not, must treat as new mount
 	BIT	0,E		; New mount?
 	JR	NZ,SETPARMS	; Set params if old mount

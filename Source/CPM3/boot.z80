@@ -1,6 +1,7 @@
 	title	'Boot loader module for CP/M 3.0'
-	
+
 	maclib	options.lib
+	include	hbios.z80	; HBIOS equates
 
 	public	?init,?ldccp,?rlccp,?time
 	public	@bootdu,@bootsl
@@ -13,6 +14,7 @@
 	extrn	@dtbl,@ctbl
 	extrn	@date,@hour,@min,@sec
 	extrn	@srch1
+	extrn	@media
 	extrn	@hbbio,@hbusr
 	extrn	addhla
 	extrn	phex16, phex8
@@ -21,8 +23,16 @@
 	extrn	bcd2bin, bin2bcd
 
 	include	c:ver.lib
-	
+
 bdos	equ 5
+
+; Number of drives and XDPH offsets (from the DPH), like the RomWBW
+; BPBIOS.  See DISKIO.Z80 for the XDPH layout.
+
+ndrvs		equ	16		; number of drive letters (A: - P:)
+xd_unit		equ	25		; HBIOS disk unit (after the DPH)
+xd_slice	equ	26		; HBIOS slice
+dph_mf		equ	11		; media flag
 
 	if banked
 tpa$bank	equ 1
@@ -55,7 +65,7 @@ init$1:
 	call	?move			; do it
 	pop	bc			; restore bank id's
 	djnz	init$1			; loop till done
-	
+
 	endif
 
 	call	cinit			; char device init
@@ -63,36 +73,36 @@ init$1:
 	call	?pmsg			; print it
 
 	if banked
-	
+
 	; Confirm that HBIOS is configured with enough RAM banks
 	; to accommodate banked version of CP/M 3.  We use 2
 	; additional banks which live below the user bank.  So we
 	; check that the these don't overlap with the RomWBW HBIOS
 	; bank.
 
-	ld	bc,0F8F2h	; HBIOS GET BNKINFO
-	call	0FFF0h		; D: BIOS Bank, E: User Bank
+	ld	bc,BC_SYSGET_BNKINFO	; HBIOS GET BNKINFO
+	call	HB_INVOKE	; D: BIOS Bank, E: User Bank
 	ld	a,d
 	ld	(@hbbio),a
 	ld	a,e
 	ld	(@hbusr),a
-	
+
 	sub	3		; 2 extra banks (+1 for compare)
 	cp	d		; lowest cpm bank - hbios bank
 	jr	nc,init$2	; continue if space available
-	
+
 	ld	hl,noram$msg	; signon message
 	call	?pmsg		; print it
 
-	ld	b,0F0h		; HBIOS system reset
-	ld	c,1h		; reset type warm (back to loader)
-	call	0FFFFh		; do it
+	ld	b,BF_SYSRESET	; HBIOS system reset
+	ld	c,BF_SYSRES_WARM	; reset type warm (back to loader)
+	call	HB_INVOKE	; do it
 
 	endif
 
 init$2:
 	; Check for HBIOS/CBIOS mismatch
-	ld	b,0F1h			; hbios version
+	ld	b,BF_SYSVER		; hbios version
 	rst	08			; do it, de=maj/min/up/pat
 	ld	a,d			; a := maj/min
 	cp	((rmj << 4) | rmn)	; match?
@@ -102,24 +112,19 @@ init$2:
 	call	?pmsg			; display it
 init$4:
 
-	; Get boot disk unit and save it
-	ld	bc,0F8E0h		; HBIOS func: get boot info
-	rst	08			; do it, D := boot unit, E: := boot slice
-	ld	a,d			; move boot unit to A
-	ld	(@bootdu),a		; save it
-	ld	a,e			; move boot slice to A
-	ld	(@bootsl),a		; save it
-
-	call	dinit
+	call	drvmap			; assign drive letters
+	call	dskbld0			; remove unusable drives
+	call	dmprt			; show drive assignments
+	call	crlf2
 	call	clrram
 	ret
-	
+
 cinit:
 	; Setup CON: I/O vector based on HBIOS console device
-	ld	b,0FAh			; HBIOS Peek Function
+	ld	b,BF_SYSPEEK		; HBIOS Peek Function
 	ld	a,(@hbbio)		; HBIOS bank id
 	ld	d,a			; ... goes in D
-	ld	hl,112h			; Offset 112h is current console device
+	ld	hl,HCB_LOC + HCB_CONDEV	; current console device
 	rst	08			; Call HBIOS, value in E
 	push	de			; save console unit value
 	ld	b,e			; Use as loop counter
@@ -130,12 +135,12 @@ cinit$1:
 	rr	h			; Rotate carry flag
 	rr	l			; ... into correct vector position
 	djnz	cinit$1			; loop as needed
-	
+
 	ld	(@civec),hl		; assign to console input
 	ld	(@covec),hl		; assign to console output
 
 	; Setup AUX: I/O vector if there are 2+ char devices in system
-	ld	bc,0F800h		; HBIOS GET Character Device Count
+	ld	bc,BC_SYSGET_CIOCNT	; HBIOS GET Character Device Count
 	rst	08			; do it, count in E
 	ld	a,e			; device count to accum
 	pop	de			; recover console unit num to E
@@ -162,158 +167,251 @@ cinit$3:
 	ld	(hl),0			; Set table terminator
 	ret				; done
 
-dinit:
-	; loop through all disk devices to count hard disk units
-	ld	b,0F8h			; SYS GET
-	ld	c,010h			; Disk Drive Unit Count
-	rst	08			; e := disk unit count
-	ld	b,e			; count to b
-	ld	a,b			; count to a
-	or	a			; set flags
-	ret	z			; !!! handle zero devices (albeit poorly) !!!
-
-	; loop thru devices to count total hard disk volumes
-	ld	c,0			; init c as device list index
-	ld	d,0			; init d as total device count
-	ld	e,0			; init e for hard disk device count
-	ld	hl,drvlst		; init hl ptr to drive list
+; Assign drive letters to HBIOS disk units and slices according to
+; standard RomWBW boot drive mapping algorithm.  The boot
+; unit/slice is A:, then the remaining HBIOS disk units in unit order.
+; Hard disks get 8, 4 or 2 slices for 1, 2 or more hard disks.
+; Non-removable units that are offline are skipped.  This is the same
+; as DRVMAP in the RomWBW BPBIOS and CBIOS.
 ;
-dinit2:
-	push	bc			; save loop cnt & unit
-	call	dinit3			; check drive
-	pop	bc			; recover loop cnt & unit
-	inc	c			; next unit
-	djnz	dinit2			; loop
-	ld	a,d			; total device count to d
-	ld	(drvlstc),a		; save the count
-	jr	dinit4			; continue
+; Drive N always uses the XDPH in @dtbl entry N.  Every XDPH starts out
+; unassigned (unit = 0FFh).  Drives that are not assigned a unit here
+; are removed from @dtbl later (see dskbld0).
 
-dinit3:
-	push	de			; save de (hard disk volume counter)
-	push	hl			; save drive list ptr
-	push	bc			; save loop control
-	ld	b,17h			; hbios func: report device info
-	rst	08			; call hbios, unit to c
-	ld	a,c			; device attributes to a
+drvmap:	; next drive letter to assign is A: (first @dtbl entry)
+	ld	hl,@dtbl		; point to drive table
+	ld	(dmdtbl),hl		; save working value
+	ld	a,ndrvs			; get max drive count
+	ld	(dmleft),a		; initialize drives left to assign
+
+	; get the boot unit/slice (will become A:)
+	ld	bc,BC_SYSGET_BOOTINFO	; hbios func: get boot info
+	rst	08			; d := boot unit, e := boot slice
+	ld	(@bootsl),de		; save both
+
+	; get the total count of hbios disk units
+	ld	bc,BC_SYSGET_DIOCNT	; hbios func: disk unit count
+	rst	08			; e := unit count
+	ld	a,e
+	or	a			; any disks?
+	ret	z			; ..done if not
+
+	; build the list of usable units (drvlst), counting the usable
+	; units (d) and the hard disks among them (e)
+	ld	b,a			; loop counter
+	ld	c,0			; init unit index
+	ld	hl,drvlst		; point to start of drive list
+	ld	de,0			; D is total count, E is HD count
+dmap1:	push	bc			; save loop control
+	call	dmchk			; add unit to list if usable
 	pop	bc			; restore loop control
-	pop	hl			; restore drive list ptr
-	pop	de			; restore de
-	ld	b,a			; attributes to b
-;
-	; if device is not removable, then check to ensure it is
-	; actually online.  if not, skip unit entirely.
-	bit	6,b			; removable?
-	jr	nz,dinit3a		; if so, skip media check
-	push	de			; save de (hard disk volume counter)
-	push	hl			; save drive list ptr
-	push	bc			; save loop control
-	ld	b,18h			; hbios func: sense media
-	ld	e,1			; perform media discovery
-	rst	08			; do it
-	pop	bc			; restore loop control
-	pop	hl			; restore drive list ptr
-	pop	de			; restore de
-	ret	nz			; offline, skip entire unit
-;
-dinit3a:
-	ld	(hl),c			; save unit num in list
-	inc	hl			; bump ptr
-	inc	d			; inc total device count
-	bit	5,b			; high capacity?
-	ret	z			; done if not
-	inc	e			; increment hard disk count
-	ret				; done
+	inc	c			; bump drive index
+	djnz	dmap1			; loop thru all
+	ld	a,d			; count to A
+	ld	(drvlsc),a		; save count of units in list
 
-dinit4:	; set slices per volume (hdspv) based on hard disk volume count
-	ld	a,e			; hard disk volume count to a
-	ld	e,8			; assume 8 slices per volume
-	dec	a			; dec accum to check for count = 1
-	jr	z,dinit5		; yes, skip ahead to implement 8 hdspv
-	ld	e,4			; now assume 4 slices per volume
-	dec	a			; dec accum to check for count = 2
-	jr	z,dinit5		; yes, skip ahead to implement 4 hdspv
-	ld	e,2			; in all other cases, we use 2 hdspv
+	; slices per hard disk, 1hd -> 8, 2hd -> 4, 3+hd -> 2
+	ld	a,8			; 8 slices per hard disk
+	dec	e
+	jr	z,dmap2
+	rrca				; 4 slices per hard disk
+	dec	e
+	jr	z,dmap2
+	rrca				; 2 slices per hard disk
+dmap2:	ld	(hdspv),a		; save slices per hard disk
 
-dinit5:
-	ld	a,e			; slices per volume value to accum
-	ld	(hdspv),a		; save it
-	ld	hl,0			; dph index
+	; always assign boot slice to A:
+	ld	de,(@bootsl)		; boot unit/slice
+	call	dmasgn			; assign to drive A:
 
-	ld	a,(@bootdu)		; boot disk unit
-	ld	d,a			; ... to d
-	ld	a,(@bootsl)		; boot slice
-	ld	e,a			; ... to e
-	ld	b,1			; one slice please
-	call	dinit8a			; make DPH for A:
-
-	ld	a,(drvlstc)		; active drive list count to accum
-	ld	b,a			; ... and move to b for loop counter
-	ld	de,drvlst		; de is ptr to active drive list
-
-dinit6:
-	; loop thru all units available
-	push	de			; preserve drive list ptr
-	ex	de,hl			; list ptr to hl
-	ld	c,(hl)			; get unit num from list
-	ex	de,hl			; list ptr back to de
-	push	bc			; preserve loop control
-	push	hl			; preserve dph pointer
-	ld	b,17h			; hbios func: report device info
-	rst	08			; call hbios, a := device attributes
-	ld	a,c			; device attributes to a
-	pop	hl			; restore dph pointer
-	pop	bc			; get unit index back in c
-	push	bc			; resave loop control
-	call	dinit7			; make drive map entry(s)
-	pop	bc			; restore loop control
-	inc	c			; increment list index
-	pop	de			; restore drive list ptr
-	inc	de			; increment active drive list ptr
-	djnz	dinit6			; loop as needed
-	ret
-
-dinit7:	; process a unit (all slices)
-	ld	e,0			; initialize slice index
-	ld	b,1			; default loop counter
-	ld	d,c			; unit number to d
-	bit	5,a			; high capacity device?
-	jr	z,dinit8		; nope, leave loop count at 1
-	ld	a,(hdspv)		; get slices per volume to accum
-	ld	b,a			; move to b for loop counter
-
-dinit8:	; test to avoid reallocating boot disk unit/slice
-	ld	a,(@bootdu)		; boot disk unit to accum
-	cp	d			; compare to cur unit
-	jr	nz,dinit8a		; if ne, ok to continue
-	ld	a,(@bootsl)		; boot slice to accum
-	cp	e			; compare to cur slice
-	jr	nz,dinit8a		; if ne, ok to continue
-	inc	e			; is boot du/slice, skip it
-	djnz	dinit8			; loop till done with unit
-	ret
-
-dinit8a:
-	; d=unit, e=slice, l=dph#, b=slice cnt
-	ld	a,l			; dph # to accum
-	cp	16			; dph table size
-	ret	z			; bail out if overflow
-	push	hl			; save dph #
-	rlca				; *2 for adr entry
-	ld	hl,@dtbl		; dph table start
-	call	addhla			; offset hl to desired entry
-	ld	a,(hl)			; dereference
-	inc	hl
-	ld	h,(hl)
-	ld	l,a
-	dec	hl			; backup to slice field
-	ld	(hl),e			; update slice number
-	dec	hl			; backup to unit number
-	ld	(hl),d			; update unit number
-	pop	hl			; restore dph #
-	inc	hl			; next dph #
+	; assign drive letters to the slices of each unit in the list
+	ld	a,(drvlsc)		; drives in list
+	or	a			; test for zero
+	ret	z			; bail out if so
+	ld	b,a			; loop counter
+	ld	hl,drvlst		; point to drive list
+dmap3:	push	bc			; save loop control
+	push	hl			; save drive list pointer
+	ld	a,(hl)			; list entry
+	and	7Fh			; strip hard disk flag
+	ld	d,a			; d := unit
+	ld	e,0			; e := slice
+	ld	b,1			; one slice if not a hard disk
+	bit	7,(hl)			; hard disk?
+	jr	z,dmap4			; ..skip if not
+	ld	a,(hdspv)		; else use slices per hard disk
+	ld	b,a			; use as loop counter
+dmap4:	ld	hl,(@bootsl)		; h := boot unit, l := boot slice
+	or	a			; clear CF
+	sbc	hl,de			; boot unit/slice?
+	call	nz,dmasgn		; ..assign if not (already A:)
 	inc	e			; next slice
-	djnz	dinit8			; loop till done with unit
+	djnz	dmap4			; loop thru all table entries
+	pop	hl			; recover drive list pointer
+	inc	hl			; ... and bump to next unit in list
+	pop	bc			; recover loop control
+	djnz	dmap3			; loop thru all
 	ret
+
+; Check HBIOS disk unit C.  If it is usable, add it to the list at HL
+; (bit 7 set if a hard disk) and count it in D (and in E if a hard
+; disk).  Removable units are always usable, others only if online.
+; Uses AF,B.
+
+dmchk:	push	de			; preserve incoming DE
+	push	hl			; preserve incoming HL
+	push	bc			; preserve incoming BC
+	ld	b,BF_DIODEVICE		; hbios func: device info
+	rst	08			; C := attributes
+	ld	a,c			; ... put in A
+	pop	bc			; restore BC
+	pop	hl			; restore HL
+	pop	de			; restore DE
+
+	ld	b,a			; B := attributes
+	bit	6,b			; removable?
+	jr	nz,dmchk1		; skip media check if so
+
+	push	de			; preserve incoming DE
+	push	hl			; preserve incoming HL
+	push	bc			; preserve incoming BC
+	ld	b,BF_DIOMEDIA		; hbios func: media info
+	ld	e,1			; perform media discovery
+	rst	08			; call HBIOS
+	or	a			; online?
+	pop	bc			; restore BC
+	pop	hl			; restore HL
+	pop	de			; restore DE
+	ret	nz			; ..skip unit if not
+
+dmchk1:	inc	d			; count usable unit
+	ld	a,c			; A := unit
+	bit	5,b			; high capacity (hard disk)?
+	jr	z,dmchk2		; skip if not
+	inc	e			; count hard disk
+	or	80h			; and flag it in the list
+dmchk2:	ld	(hl),a			; add unit to list
+	inc	hl
+	ret
+
+; Assign unit D, slice E to the next drive letter (@dtbl entry), if any
+; are left.  Preserves BC,DE.
+
+dmasgn:	ld	a,(dmleft)		; get drive letters left
+	or	a			; any drive letters left?
+	ret	z			; ignore if not
+	dec	a			; decrement letters left
+	ld	(dmleft),a		; and save it
+	push	bc			; save BC
+	ld	hl,(dmdtbl)		; HL := next @dtbl entry
+	ld	c,(hl)
+	inc	hl
+	ld	b,(hl)			; BC := DPH
+	inc	hl
+	ld	(dmdtbl),hl		; advance to following @dtbl entry
+	ld	hl,xd_unit		; unit offset
+	add	hl,bc			; HL points to unit field
+	ld	(hl),d			; set unit
+	inc	hl			; bump to slice field
+	ld	(hl),e			; set slice
+	pop	bc			; restore BC
+	ret
+
+;
+; Display the drive assignments
+;
+dmprt:	ld	hl,@dtbl		; point to drive table
+	ld	b,ndrvs			; loop thru all
+	ld	c,'A'			; first drive letter
+dmprt1:	push	bc			; save loop control
+	push	hl			; save drive table pointer
+	ld	e,(hl)			; get dph pointer from @dtbl
+	inc	hl
+	ld	d,(hl)			; DE := DPH
+	ld	a,d
+	or	e			; drive defined?
+	jr	z,dmprt9		; skip if not
+	push	de			; save DPH pointer
+	push	bc			; save loop control
+	ld	hl,dmprt$msg1		; print prefix (newline, 2 spaces)
+	call	?pmsg			; print
+	pop	bc			; restore loop control
+	ld	a,c			; drive letter to A
+	call	cout			; print drive letter
+	ld	hl,dmprt$msg2		; formatting
+	call	?pmsg			; print
+	pop	hl			; recover DPH
+	ld	bc,xd_unit		; unit offset
+	add	hl,bc			; HL points to unit
+	push	hl			; save pointer
+	ld	a,(hl)			; get disk unit number
+	call	pdev			; print device tag and number
+	ld	a,':'			; separator
+	call	cout			; print char
+	pop	hl			; recover unit pointer
+	inc	hl			; bump to slice
+	ld	a,(hl)			; get slice number
+	call	pdec			; ... and print it
+
+dmprt9:	pop	hl			; recover drive table pointer
+	inc	hl			; bump
+	inc	hl			; ... to next entry
+	pop	bc			; recover loop control
+	inc	c			; next drive letter
+	djnz	dmprt1			; loop thru all
+	ret
+
+dmprt$msg1	db	13,10,'  ',0
+dmprt$msg2	db	':=',0
+
+;
+; Print the device tag and device number (e.g. HDSK0) of HBIOS disk
+; unit A.  The tag is "???" if HBIOS does not support DIOTAG.  This is
+; the same as PDEV in the RomWBW CBIOS.  Uses AF,BC,DE,HL.
+;
+pdev:	ld	e,a			; E := unit
+	push	de			; save unit
+	ld	bc,BC_SYSGET_DIOTAG	; hbios func: get disk unit tag
+	ld	hl,tagbuf		; buffer for tag
+	rst	08			; A := status
+	ld	hl,tagbuf		; tag string
+	or	a			; success?
+	jr	z,pdev1			; use it if so
+	ld	hl,devunk		; else unknown
+pdev1:	ld	a,(hl)			; get tag character
+	cp	'$'			; end of tag?
+	jr	z,pdev2			; done if so
+	call	cout			; print it
+	inc	hl			; next char
+	jr	pdev1			; ... and loop
+pdev2:	pop	bc			; C := unit
+	ld	b,BF_DIODEVICE		; hbios func: device info
+	rst	08			; E := device number
+	ld	a,e			; print it and return
+	; fall thru
+
+;
+; Print A in decimal, no leading zeroes.  Uses AF,BC,DE,HL.
+;
+pdec:	ld	l,a			; HL := value to print
+	ld	h,0
+	ld	bc,-10			; divide by 10
+pdec1:	ld	d,b			; DE := -1 (quotient count)
+	ld	e,b
+pdec2:	add	hl,bc			; subtract 10
+	inc	de			; ..count it
+	jr	c,pdec2			; ..until result < 0
+	push	hl			; save L = remainder - 10
+	ex	de,hl			; HL := quotient
+	ld	a,h
+	or	l			; quotient zero?
+	call	nz,pdec1		; ..if not, print higher digits first
+	ld	a,'0'+10		; ascii offset, plus the extra 10
+	pop	bc			; C := remainder - 10
+	add	a,c			; A := ascii digit
+	jp	cout			; print it and return
+
+devunk	db	'???$'			; tag if hbios has no diotag
 
 ; RomWBW CBIOS page zero stamp starts at $40
 ; $40-$41: Marker ('W', ~'W')
@@ -327,27 +425,103 @@ stpimg	db	'W',~'W'		; marker
 	dw	cbx			; address of cbios ext data
 stpsiz	equ	$ - stpimg
 
+;
+; Internal entry point to rebuild XDPH.  Used at boot and when invoked by
+; ASSIGN.  For each drive in @dtbl, the HBIOS disk unit is checked.  Drives
+; that are not assigned (unit 0FFh) or have an invalid unit are removed
+; (unit := 0FFh, @dtbl entry := 0) and counted.  The media flag of every
+; drive and the SCB media flag (@media) are set so the BDOS logs the drives
+; in again.
+;
+; This is kept as close as possible to DSKBLD in the RomWBW BPBIOS.
+; The ALV/CSV buffers are allocated by GENCPM, so there is nothing to
+; allocate here.
+;
+; Exit: A = number of drives removed, Z if none
+;
+dskbld0:
+	xor	a			; no drives
+	ld	(dbdrop),a		; ... removed yet
+
+	; loop through all drives
+	ld	hl,@dtbl		; drive table
+	ld	b,ndrvs			; all drives
+dskb1:
+	push	bc			; save loop control
+	push	hl			; save @dtbl ptr
+	ld	e,(hl)			; get dph
+	inc	hl			; ... from
+	ld	d,(hl)			; ... @dtbl
+	ld	a,d			; drive
+	or	e			; ... defined?
+	call	nz,dbxdph		; if so, check it (nz if removed)
+	pop	hl			; restore @dtbl ptr
+	jr	z,dskb2			; jump if ok
+	ld	(hl),0			; else remove drive
+	inc	hl			; ... from
+	ld	(hl),0			; ... @dtbl
+	dec	hl			; ...
+	ld	a,(dbdrop)		; count
+	inc	a			; ... drives
+	ld	(dbdrop),a		; ... removed
+dskb2:
+	inc	hl			; next
+	inc	hl			; ... @dtbl entry
+	pop	bc			; restore loop control
+	djnz	dskb1			; loop thru all
+
+	ld	a,0FFh			; tell BDOS to check
+	ld	(@media),a		; ... the drive media flags
+	ld	a,(dbdrop)		; return count of drives removed
+	or	a			; set flags
+	ret
+;
+; Check one XDPH.  Enter with de = dph.  Returns Z if ok, or NZ if the
+; drive is not usable and should be removed from @dtbl.
+;
+dbxdph:
+	ld	(hbdph),de		; save dph
+	ld	hl,dph_mf		; flag media change
+	add	hl,de			; ... to force
+	ld	(hl),0FFh		; ... login
+	ld	hl,xd_unit		; point
+	add	hl,de			; ... to unit
+	ld	a,(hl)			; get it
+	cp	0FFh			; assigned?
+	jr	z,dbno			; remove if not
+	ld	c,a			; unit to c
+	ld	b,BF_DIODEVICE		; hbios func: report device info
+	rst	08			; do it, a := status
+	or	a			; valid unit?
+	ret	z			; if so, done (z)
+dbno:
+	ld	hl,(hbdph)		; mark
+	ld	bc,xd_unit		; ... xdph
+	add	hl,bc			; ... as not
+	ld	(hl),0FFh		; ... assigned
+	or	0FFh			; signal removed (nz)
+	ret
 
 	cseg	; ram disk init must be done from resident memory
-	
+
 ;
 ; Initialize ram disk by filling directory with 'e5' bytes
 ; Fill first 8k of ram disk track 1 with 'e5'
 ;
 clrram:
 	di				; no interrupts
-	ld	a,(0FFE0h)		; get current bank
+	ld	a,(HB_CURBNK)		; get current bank
 	push 	af			; save it
-	ld	b,0FAh			; HBIOS Peek Function
+	ld	b,BF_SYSPEEK		; HBIOS Peek Function
 	ld	a,(@hbbio)		; HBIOS bank id
 	ld	d,a			; ... goes in D
-	ld	hl,1DCh			; Offset 1DCh is ram disk bank 0
+	ld	hl,HCB_LOC + HCB_BIDRAMD0	; ram disk bank 0
 	rst	08			; Call HBIOS, value in E
 	ld	a,e			; move to A for bank sel
 	cp	0FFh
 	jr	z,clrram3
 	;call	hb_bnksel		; select bank
-	call	0FFF3h			; select bank
+	call	HB_BNKSEL		; select bank
 
 	; Check the first sector (512 bytes) for all zeroes.  If so,
 	; it implies the RAM is uninitialized.
@@ -361,8 +535,9 @@ clrram000:
 	jr	clrram2			; all zeroes, jump to init
 clrram00:
 	; Check first 32 directory entries.  If any start with an invalid
-	; value, init the ram disk.  Valid entries are e5 (empty entry) or
-	; 0-15 (user number).
+	; value, init the ram disk.  Valid entries are e5 (empty entry),
+	; 0-15 (user number), 16-31 (password XFCB), 20h (directory label),
+	; or 21h (SFCB date stamps).
 	ld	hl,0
 	ld	de,32
 	ld	b,32
@@ -370,8 +545,8 @@ clrram0:
 	ld	a,(hl)
 	cp	0E5h
 	jr	z,clrram1		; e5 is valid
-	cp	16
-	jr	c,clrram1		; 0-15 is also valid
+	cp	21h + 1
+	jr	c,clrram1		; 0-21h is also valid
 	jr	clrram2			; invalid entry! jump to init
 clrram1:
 	add	hl,de			; loop for 32 entries
@@ -388,16 +563,16 @@ clrram2:
 clrram3:
 	pop	af			; recover original bank
 	;call	hb_bnksel		; select bank
-	call	0FFF3h			; select bank
+	call	HB_BNKSEL		; select bank
 	ei				; resume interrupts
 
 	ld	a,(clrflg)		; get cleared flag
 	or	a			; set flags
 	ld	hl,clr$msg		; clear ram disk message
 	call	nz,?pmsg		; print msg if true
-	
+
 	ret
-	
+
 ;
 ; Fill memory at hl with value a, length in bc. All regs used.
 ; Length *must* be greater than 1 for proper operation!!!
@@ -413,24 +588,11 @@ fill:
 
 
 	cseg	; boot loading most be done from resident memory
-	
+
     ;	This version of the boot loader loads the CCP from a file
     ;	called CCP.COM on the system drive.
 
 ?ldccp:
-	; Force CCP to use system boot drive as initial default
-	;ld	a,(@sysdr)		; get system boot drive
-	;ld	(@ccpdr),a		; set CCP current drive
-
-	; First time, load the CCP.COM file into TPA
-	;ld	a,(@sysdr)		; get system boot drive
-	;;ld	(4),a			; save in page zero???
-	;inc	a			; drive + 1 for FCB
-	;ld	(ccp$fcb),a		; stuff into FCB
-	;add	'A' - 1			; drive letter
-	;ld	(ccp$msg$drv),a		; save for load msg
-	;xor	a
-	;ld	(ccp$fcb+15),a
 	ld	hl,0
 	ld	(fcb$nr),hl
 	ld	de,ccp$fcb
@@ -466,9 +628,9 @@ ld$1:
 	jr	nz,ld$1
 	pop	af			; restore original bank
 	call	?bnksl
-	
+
 	endif
-	
+
 	ret
 
 no$CCP:		; here if we couldn't find the file
@@ -499,22 +661,22 @@ rl$1:
 	or	c
 	jr	nz,rl$1
 	ret
-	
+
 	else
 
 	jr	?ldccp
 
 	endif
-	
+
 ?time:
 	; per CP/M 3 docs, *must* preserve HL, DE
 	push	hl
 	push	de
-	
+
 	; force return through time$ret
 	ld	hl,time$ret
 	push	hl
-	
+
 	; branch to get or set routine
 	ld	a,c		; get switch value
 	or	a		; test for zero
@@ -531,11 +693,11 @@ time$get:
 	; RTC -> cpm date/time in SCB
 
 	; read time from RTC
-	ld	b,020h		; HBIOS func: get time
+	ld	b,BF_RTCGETTIM	; HBIOS func: get time
 	ld	hl,tim$buf	; time buffer
 	rst	08		; do it
 	ret	nz		; bail out on error
-	
+
 	; convert yymmss in time buffer -> cpm3 epoch date offset
 	call	date2cpm	; time buf (yr, mon, day) -> SCB (@date)
 
@@ -547,12 +709,12 @@ time$get1:
 	ld	(@min),a        ; ... and put in SCB
 	ld	a,(tim$sec)	; get second from time buf
 	ld	(@sec),a        ; ... and put in SCB
-	
+
 	ret
 
 time$set:
 	; CPM date/time in SCB -> RTC
-	
+
 	; convert CPM3 epoch date offset in SCB -> yymmss in time buffer
 	call	cpm2date	; SCB (@date) -> time buf (yr, mon, day)
 
@@ -565,10 +727,10 @@ time$set:
 	ld	(tim$sec),a     ; ... and put in tim$sec
 
 	; send time to RTC
-	ld	b,021h		; HBIOS func: set time
+	ld	b,BF_RTCSETTIM	; HBIOS func: set time
 	ld	hl,tim$buf	; ... from time buffer
 	rst	08		; do it
-	
+
 	ret
 
 date2cpm:
@@ -706,7 +868,7 @@ c2d6:
 	call	bin2bcd		; convert to bcd
 	ld	(tim$day),a	; save it
 	;call	phex8		; *debug*
-	
+
 	ret
 
 daysmon:
@@ -749,10 +911,10 @@ setmulti:
 read:
 	ld	c,20
 	jp	bdos
-	
+
 clrflg		db	0		; RAM disk cleared flag
 clr$msg		db	'RAM Disk Initialized',13,10,13,10,0
-vermis$msg	db	7,'*** WARNING: HBIOS/CBIOS Version Mismatch ***',13,10,13,10,0
+vermis$msg	db	7,'*** WARNING: HBIOS/CBIOS Version Mismatch ***',13,10,0
 
 	if banked
 noram$msg	db	7,'*** ERROR: Insufficient RAM for banked CP/M 3 ***',13,10,13,10,0
@@ -766,8 +928,8 @@ signon$msg	db	13,10,'ZPM3'
 	endif
 		db	' for HBIOS v'
 		biosver
-		db	13,10,13,10,0
-		
+		db	13,10,0
+
 ccp$msg		db	13,10,'BIOS Err on '
 ccp$msg$drv	db	'A'
 		db	': No ZCCP.COM file',0
@@ -785,8 +947,8 @@ signon$msg	db	13,10,'CP/M v3.0'
 	endif
 		db	' for HBIOS v'
 		biosver
-		db	13,10,13,10,0
-		
+		db	13,10,0
+
 ccp$msg		db	13,10,'BIOS Err on '
 ccp$msg$drv	db	'A'
 		db	': No CCP.COM file',0
@@ -798,20 +960,73 @@ fcb$nr		db	0,0,0
 
 	endif
 
-@bootdu		db	0		; boot disk unit
 @bootsl		db	0		; boot slice
-hdspv		db	2		; slices per volume for hard disks (must be >= 1)
-drvlst		ds	32		; active drive list used durint drv_init
-drvlstc		db	0		; entry count for active drive list
+@bootdu		db	0		; boot disk unit (must follow @bootsl)
+hdspv		db	2		; slices per hard disk
+drvlsc		db	0		; number of units in drvlst
+drvlst		ds	16		; usable hbios disk units (bit 7 = hard disk)
+					; (hbios supports at most 16 disk units)
+tagbuf		ds	16		; disk unit tag from hbios (DIOTAG)
+dmdtbl		dw	0		; next @dtbl entry to assign
+dmleft		db	0		; number of drive letters left to assign
+dbdrop		db	0		; number of drives removed by dskbld
+hbdph		dw	0		; dph being checked by dskbld
 
-; The following section contains key information and addresses for the
-; RomWBW CBIOS.  A pointer to the start of this section is stored with
-; with the CBX data in page zero at $44 (see above).
+;
+; XDPH rebuild routine (cbx+9).  Called directly (not through the BDOS) by
+; ASSIGN after it changes the XDPHs and @dtbl.  This entry point is in
+; common memory.  It selects the system bank, where the work is done
+; (dskbld0).  The caller's stack MUST be in common memory.
+; Exit: A = number of drives removed, Z if none
+;
+dskbld:
+
+	if banked
+
+	ld	a,(@cbnk)		; save current bank
+	push	af			; ...
+	xor	a			; select system bank
+	call	?bnksl			; ...
+	call	dskbld0			; do the work, a := drives removed
+	pop	bc			; b := previous bank
+	push	af			; save result
+	ld	a,b			; restore previous bank
+	call	?bnksl			; ...
+	pop	af			; recover result
+	ret
+
+	else
+
+	jp	dskbld0			; nothing is banked
+
+	endif
+
+; This is the standard RomWBW BIOS extension data block.  A pointer to
+; the start of this section is stored with the CBX data in page
+; zero at $44 (see above).
+
+; The layout is the same as the extension block of the RomWBW CBIOS and
+; BPBIOS (BPX), so the drive assignment can be implemented the same way
+; for all of them.  The 16 XDPHs are in DISKIO.Z80.  In the banked BIOS
+; they are in the system bank.  The ALV/CSV buffers are allocated by
+; GENCPM for the largest media, so the rebuild routine (DSKBLD) only
+; checks the units and flags the media as changed.  Since nothing is
+; allocated, the disk buffer space and DPB location are zero (ASSIGN
+; has nothing to check).
 
 cbx:
-devmapadr	dw	0		; device map address
-drvtbladr	dw	@dtbl		; drive map address (filled in later)
-dphtbladr	dw	dph0		; dpb map address
+		db	2		; +0  extension version
+		dw	@dtbl		; +1  DPH table (@dtbl, A: - P:)
+		dw	dph0		; +3  DPH address of the first XDPH
+		db	29h		; +5  size of one XDPH (see DISKIO.Z80)
+		db	ndrvs		; +6  number of XDPHs
+		db	xd_unit		; +7  offset of HBIOS unit from DPH (signed)
+		db	xd_slice	; +8  offset of HBIOS slice from DPH (signed)
+		dw	dskbld		; +9  rebuild routine
+		dw	0		; +11 disk buffer space (none, preallocated)
+		dw	0		; +13 DPB for media ID 1 (not needed)
+		db	0		; +15 size of one DPB (not needed)
+		dw	0		; +16 character device map (none)
 cbxsiz		equ	$ - cbx
 
 	end

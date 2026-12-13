@@ -13,7 +13,7 @@
 HBLOC	EQU	0FE00H			; Location of HBIOS proxy
 MEMTOP	EQU	HBLOC - 1		; Last usable address
 ;
-HB_DEBUG	EQU	FALSE		; See hbios.z80 file
+HB_DEBUG	EQU	FALSE		; See hbmem-ww.z80 file
 ;
 ; Set HB_IODEV to desired HBIOS character device unit number
 ;
@@ -45,7 +45,7 @@ HB_IODEV	EQU	80H		; 0x80 is current HBIOS console
 HB_ALVSPC	EQU	3200		; ALV/CSV buffer space (bytes)
 ;
 ; RAM bank usage.  The BPBIOS bank numbers are set from HBIOS at load
-; time (HB_BNKFIX in hbios.z80).  With N = 80h + number of RAM banks:
+; time (HB_BNKFIX in hbmem-ww.z80).  With N = 80h + number of RAM banks:
 ;
 ;   TPABNK		N - 2	HBIOS user bank
 ;   SYSBNK		N - 3	BPBIOS system bank

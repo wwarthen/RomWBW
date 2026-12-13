@@ -3400,6 +3400,32 @@ the caller can use interbank calls directly to the function in the
 driver which bypasses the overhead of the normal function invocation
 lookup.
 
+#### SYSGET Subfunction 0x13 -- Get Disk Unit Tag (DIOTAG)
+
+| **Entry Parameters**                   | **Returned Values**                    |
+|----------------------------------------|----------------------------------------|
+| B: 0xF8                                | A: Status                              |
+| C: 0x13                                | B: Tag Length                          |
+| E: Unit                                |                                        |
+| HL: Buffer Address                     |                                        |
+
+This function copies the driver tag of the specified Disk Unit (E)
+into the caller's buffer at Buffer Address (HL).  The driver tag is
+the device type name the driver uses for its devices, such as "IDE",
+"SD", or "RF".  Combined with the Device Number returned by
+[Function 0x17 -- Disk Device (DIODEVICE)], it forms the device name
+displayed by RomWBW (e.g., "IDE0").
+
+The tag is copied with a '$' terminator.  The returned Tag Length (B)
+is the number of characters in the tag, not including the terminator.
+Driver tags are at most 15 characters, so the buffer must be at least
+16 bytes.  The buffer is in the bank that was active when the function
+was invoked.  The returned Status (A) is a standard HBIOS result code.
+
+Subfunction 0x12 is not used for this function.  It is reserved for
+backward compatibility with an earlier version of
+[Function 0xE0 -- Calculate Slice (EXTSLICE)].
+
 #### SYSGET Subfunction 0x20 -- Get RTC Device Unit Count (RTCCNT)
 
 | **Entry Parameters**                   | **Returned Values**                    |

@@ -398,6 +398,12 @@ auxin:
 	lhld @aivec
 
 in$scan:
+	; WBW Start
+	; if no device in map, return ^Z (EOF) immediately
+	mov a,h ! ora l	; any devices assigned?
+	mvi a,1Ah	; ^Z (EOF) if not
+	rz		; return EOF rather than wait forever
+	; WBW End
 	push h		; save bit vector
 	mvi b,0
 ci$next:

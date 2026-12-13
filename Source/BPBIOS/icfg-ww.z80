@@ -39,7 +39,7 @@ OPTF1:	DEFB	OPT1		; Option flags
 UABNK:	DEFB	BNKU		; Beginning of User Bank(s) if Banked System
 				;  (Ending Bank denoted by SYSBNK-1)
 				; TPABNK, SYSBNK, RAMBNK and MAXBNK are set from
-				;  HBIOS at load time (HB_BNKFIX in HBIOS.Z80)
+				;  HBIOS at load time (HB_BNKFIX in HBMEM-WW.Z80)
 TPABNK:	DEFB	0		; TPA Bank Number if Banked System
 SYSBNK:	DEFB	0		; Beginning of System Bank(s) if Banked System
 				;  (Ending Bank denoted by RAMBNK-1)

@@ -2,6 +2,7 @@
 ;	  Warm  Boot  Routine		***  Machine Dependant for Moves ***
 ;    - Retro-Brew Hardware with HBIOS -	***  and custom load formatting  ***
 ;					************************************
+; 1.4 - 09 Dec 26 - Extension block v2: buffer space, DPB location	WW
 ; 1.3 - 04 Dec 26 - Page zero stamp and extension block for ASSIGN	WW
 ; 1.2 - 03 Dec 26 - Flush host buffer					WW
 ; 1.1 - 28 Nov 16 - Modified for version 2.8 of HBIOS			WW
@@ -198,19 +199,26 @@ STPVER:	DEFB	0,0		; HBIOS version (set by HB_INIT)
 	DEFW	BPX		; Address of extension block
 STPSIZ	EQU	$-STPIMG
 
-; BPBIOS extension block.  Describes the drive slots (see DPH-WW.LIB) so
-; that ASSIGN can change the drive assignments.  To do so, ASSIGN flushes
-; the deblocker (BIOS FLUSH), stores the HBIOS unit and slice in the
-; slots, updates DPHTBL, calls DSKBLD and resets the drives.
+; BPBIOS extension block.  Describes the extended DPHs (XDPHs, see
+; DPH-WW.LIB) so that ASSIGN can change the drive assignments.  To do so,
+; ASSIGN flushes the deblocker (BIOS FLUSH), stores the HBIOS unit and
+; slice in the XDPHs, updates DPHTBL, calls DSKBLD and resets the drives.
+; The layout is the same as the RomWBW CBIOS and CP/M 3 extension block.
+; ASSIGN uses the disk buffer space and the DPBs (in media ID order,
+; ROM Disk first) to check that a new drive assignment will fit.
 
-BPX:	DEFB	1		; +0  Extension block version
+BPX:	DEFB	2		; +0  Extension block version
 	DEFW	DPHTBL		; +1  DPH pointer table (A: - P:)
-	DEFW	SLOTS-XD_LOCK	; +3  DPH address of the first drive slot
-	DEFB	XD_SIZE		; +5  Size of one drive slot
-	DEFB	NDRVS		; +6  Number of drive slots
+	DEFW	DPH0		; +3  DPH address of the first XDPH
+	DEFB	XD_SIZE		; +5  Size of one XDPH
+	DEFB	NDRVS		; +6  Number of XDPHs
 	DEFB	XD_UNIT		; +7  Offset of HBIOS unit from DPH (signed)
 	DEFB	XD_SLICE	; +8  Offset of HBIOS slice from DPH (signed)
 	DEFW	DSKBLD		; +9  Rebuild ALV/CSV buffers, A := drives removed
+BPXDBS:	DEFW	0		; +11 Disk buffer space in bytes (set at cold boot)
+	DEFW	DPBROM		; +13 DPB for media ID 1 (MID_MDROM)
+	DEFB	DPBSIZ		; +15 Size of one XDPB (DPBs are this far apart)
+	DEFW	0		; +16 Character device map (none)
 
 	  IF  [Z3 AND HAVIOP]
 ; Aux Jump Table so IOP's can find routines.  After Cold Boot, the

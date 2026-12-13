@@ -56,7 +56,7 @@ BIOERM	EQU	yes		; Print BIOS error messages?
 ;++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ;
 ; The TPA, system and RAM disk bank numbers are set from HBIOS at
-; load time (HB_BNKFIX in HBIOS.Z80).
+; load time (HB_BNKFIX in HBMEM-WW.Z80).
 ;
 BNKU	EQU	00H		; User Area Bank			58000H
 				; (set to 0 to disable)

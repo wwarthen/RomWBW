@@ -1,9 +1,7 @@
 ;======= Disk Parameter Blocks =======		************************
 ;   - Retro-Brew boards w/ RomWBW HBIOS -	** Hardware Dependant **
 ;						************************
-; 2.0 - 03 Dec 26 - Replaced fixed per-drive DPBs with one XDPB per
-;		HBIOS media ID.  Drive formats are now discovered
-;		at disk login via HBIOS EXTSLICE.		     WW
+; 2.0 - 03 Dec 26 - Dynamic RomWBW drive mapping implemented.		WW
 ;:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
 ; There is one XDPB below for each HBIOS media ID, in media ID order
 ; starting with MID_MDROM (1).  The disk select code locates the DPB
