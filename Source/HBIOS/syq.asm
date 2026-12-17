@@ -191,6 +191,12 @@ SYQ_TONORM	.EQU	4		; NORMAL TIMEOUT IS 1 SEC (1 / .25)
   #DEFINE MG014_MAP
 #ENDIF
 ;
+; INCLUDE UTIL DEBUG ROUTINES (DUMP_BUFFER) FOR DETAILED TRACING
+;
+#IF (SYQTRACE >= 4)
+  #DEFINE USEDEBUG
+#ENDIF
+;
 ;--------------------------------------------------------------------------------------------------
 ;   HBIOS MODULE HEADER
 ;--------------------------------------------------------------------------------------------------
@@ -246,12 +252,10 @@ SYQ_INIT1:
 	RET				; DONE
 ;
 SYQ_INIT2:
-	CALL	NEWLINE			; FORMATTING
-	PRTS("SYQ:$")			; DRIVER LABEL
+	CALL	DRV_PRTTAGB_NL		; DRIVER TAG (NO DEVNUM)
 ;
-	PRTS(" IO=0x$")			; LABEL FOR IO ADDRESS
 	LD	A,(IY+SYQ_DDB_IOBASE)	; GET IO BASE ADDRES
-	CALL	PRTHEXBYTE		; DISPLAY IT
+	CALL	DRV_PRTIO		; DISPLAY IT
 ;
 	PRTS(" MODE=$")			; LABEL FOR MODE
 	LD	A,(IY+SYQ_DDB_MODE)	; GET MODE BITS

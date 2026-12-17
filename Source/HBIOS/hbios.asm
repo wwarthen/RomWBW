@@ -82,9 +82,9 @@
 ; Z280 Int Vector Table         Varies	Varies
 ; System API                    Varies	Varies
 ; Internal Functions            Varies	Varies
+; Hardware Drivers              Varies	Varies
 ; Utility Functions             Varies	Varies
 ; Print Summary Function        Varies	Varies
-; Hardware Drivers              Varies	Varies
 ; Font Data                     Varies	Varies
 ; HBIOS Data                    Varies	Varies
 ;
@@ -3348,9 +3348,8 @@ INTTEST_Z:
 #ENDIF
 ;
 #IF (CPUFAM == CPU_Z180)
-	PRTS(" IO=0x$")
 	LD	A,Z180_BASE
-	CALL	PRTHEXBYTE
+	CALL	DRV_PRTIO
 #ENDIF
 ;
 #IF (CPUFAM == CPU_Z280)
@@ -3737,9 +3736,8 @@ NVR_INIT_END:
 	PRTS("SKZ$")
   #ENDIF
 ;
-	PRTS(" IO=0x$")
 	LD	A,WDOGIO
-	CALL	PRTHEXBYTE
+	CALL	DRV_PRTIO
 ;
   #IF (WDOGMODE == WDOG_SKZ)
 	; SKZ WATCHDOG IS DISABLED EARLY IN BOOT PROCESS
@@ -6274,9 +6272,7 @@ SYS_GETTAG1:
 ;
 HB_GETTAG:
 	; COPY DEVICE NAME TO TARGET BUFFER
-	LD	L,(IY+DDB_TAG)		; HL := TAG STRING ADR
-	LD	H,(IY+DDB_TAG+1)	; ...
-	CALL	STRCPY			; COPY NAME, DE INCREMENTED
+	CALL	HB_GETTAGB		; COPY NAME, DE INCREMENTED
 ;
 	; GET DEVICE NUMBER
 	LD	A,(IY+DDB_DEVNUM)	; GET DEVICE NUMBER
@@ -6309,6 +6305,16 @@ HB_GETTAG2:
 	XOR	A
 	LD	(DE),A
 	RET
+;
+; COPY THE BARE DRIVER TAG (I.E., "IDE") WITH NO DEVICE NUMBER
+; ENTRY: IY=DDB, DE=DEST BUFFER
+; EXIT: DE POINTS TO NULL AT END OF STRING
+; AF/HL DESTROYED
+;
+HB_GETTAGB:
+	LD	L,(IY+DDB_TAG)		; HL := TAG STRING ADR
+	LD	H,(IY+DDB_TAG+1)	; ...
+	JP	STRCPY			; COPY NAME AND RETURN
 ;
 ; GET SWITCH
 ;   ON ENTRY:
@@ -7484,6 +7490,8 @@ SYSCHK3:
 ;;;	CALL	NEWLINE
 ;;;	POP	AF
 ;;;	RET
+;;;;
+;;;STR_CONTINUE	.TEXT	"\r\nContinue (Y/N)? $"
 ;
 ; PANIC: DUMP MACHINE STATE AND HALT
 ;
@@ -7503,6 +7511,20 @@ SYSHALT:
 	DI
 	JR	$			; HALT
 ;
+; PRINT DRIVER TAG ONLY (NO DEVICE NUMBER, SEE HB_GETTAGB) AND ':'
+; USE FOR DRIVER-LEVEL LINES PRINTED BEFORE OR REGARDLESS OF DEVICE
+; NUMBER ASSIGNMENT.  AFTER AN IN-PLACE HBIOS RESTART THE DDBS KEEP
+; THE DEVICE NUMBERS FROM THE PRIOR BOOT, SO DON'T RELY ON $FF.
+; IY MUST POINT TO ACTIVE/STANDARD DEVICE DATA BLOCK
+; ALL REGISTERS PRESERVED
+;
+DRV_PRTTAGB_NL:
+	CALL	NEWLINE
+DRV_PRTTAGB:
+	PUSH	HL			; SAVE HL
+	LD	HL,HB_GETTAGB		; BARE TAG BUILDER
+	JR	DRV_PRTTAG0		; CONTINUE IN COMMON CODE
+;
 ; PRINT DEVICE NAME (DRIVER TAG & DEVICE NUMBER, SEE HB_GETTAG) AND ':'
 ; IY MUST POINT TO ACTIVE/STANDARD DEVICE DATA BLOCK
 ; ALL REGISTERS PRESERVED
@@ -7510,23 +7532,32 @@ SYSHALT:
 DRV_PRTTAG_NL:
 	CALL	NEWLINE
 DRV_PRTTAG:
+	PUSH	HL			; SAVE HL
+	LD	HL,HB_GETTAG		; TAG + DEVICE NUMBER BUILDER
+DRV_PRTTAG0:
 	PUSH	AF			; SAVE REGISTERS
 	PUSH	BC
 	PUSH	DE
-	PUSH	HL
 	LD	DE,HB_TMPBUF		; BUILD TAG IN TMPBUF
 	PUSH	DE			; SAVE PTR
-	CALL	HB_GETTAG		; BUILD THE TAG
+	CALL	JPHL			; BUILD THE TAG
 	LD	A,'$'			; REPLACE NUL TERMINATOR
 	LD	(DE),A			; ... WITH '$' FOR PRINTING
 	POP	DE			; RECOVER PTR
 	CALL	WRITESTR		; PRINT IT
 	CALL	PC_COLON		; ... AND ADD THE COLON
-	POP	HL
 	POP	DE
 	POP	BC
 	POP	AF
+	POP	HL
 	RET
+;
+; PRINT " IO=0x" FOLLOWED BY THE HEX BYTE VALUE IN A
+; ALL REGISTERS PRESERVED
+;
+DRV_PRTIO:
+	PRTS(" IO=0x$")		; LABEL
+	JP	PRTHEXBYTE		; PRINT VALUE IN A AND RETURN
 ;
 ;--------------------------------------------------------------------------------------------------
 ; INTERRUPT MANAGEMENT SUPPORT
@@ -8421,10 +8452,539 @@ NVSW_SIZE	.EQU 	$ - NVSW_DEFAULT
 HB_INTFUNC_END	.EQU	$
 ;
 ;==================================================================================================
+;   DEVICE DRIVERS
+;==================================================================================================
+;
+; *** ORDER OF MODULES INCLUDED BELOW MATTERS!!! ***
+;
+; THE ORDER OF INCLUSION BELOW DICTATES THE ORDER IN WHICH THE INIT
+; HANDLER OF EACH MODULE IS CALLED.  THE ORDER THAT DRIVERS ARE
+; REGISTERED IS AFFECTED BY THIS.
+;
+; EACH MODULE INCLUDED BELOW **MUST** HAVE THE STANDARD MODULE HEADER
+; AND TRAILER.
+;
+HB_DRIVERS_BEG	.EQU	$
+;
+; THE I2C HAL IS DRIVER CODE WITHOUT A MODULE HEADER, SO IT GOES
+; HERE, AHEAD OF HB_MODSTART, OUTSIDE THE MODULE LIST WALKED BY MODINIT.
+;
+#INCLUDE "bf_i2c.asm"
+;
+HB_MODSTART	.EQU	$
+;
+;--------------------------------------------------------------------------------------------------
+;   SYSTEM MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - FP
+;  - EZ80CPU
+;  - CHNATIVE
+;  - KIO
+;  - CTC
+;  - I2CPCF
+;  - I2CBIT
+;  - I2CEZ80
+;  - DMA
+;  - NABU
+;  - EZ80TMR
+;
+#IF (FPENABLE)
+  #INCLUDE "fp.asm"
+#ENDIF
+;
+#IF (CPUFAM == CPU_EZ80)
+  #INCLUDE "ez80cpu.asm"
+#ENDIF
+;
+#IF (USBENABLE)
+  #INCLUDE "usb.asm"
+#ENDIF
+;
+#IF (KIOENABLE)
+  #INCLUDE "kio.asm"
+#ENDIF
+;
+#IF (CTCENABLE)
+  #INCLUDE "ctc.asm"
+#ENDIF
+;
+#IF (SCTIMENABLE)
+  #INCLUDE "sctim.asm"
+#ENDIF
+;
+#IF (I2CPCFENABLE)
+  #INCLUDE "i2cpcf.asm"
+#ENDIF
+;
+#IF (I2CBITENABLE)
+  #INCLUDE "i2cbit.asm"
+#ENDIF
+;
+#IF (I2CEZ80ENABLE)
+  #INCLUDE "i2cez80.asm"
+#ENDIF
+;
+#IF (DMAENABLE)
+  #INCLUDE "dma.asm"
+#ENDIF
+;
+#IF (PLATFORM == PLT_NABU)
+  #INCLUDE "nabu.asm"
+#ENDIF
+;
+#IF (CPUFAM == CPU_EZ80)
+  #INCLUDE "ez80tmr.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   DSKY MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - ICM
+;  - PKD
+;  - LCD
+;  - H8P
+;  - GM7303
+;
+#IF (ICMENABLE)
+  #INCLUDE "icm.asm"
+#ENDIF
+;
+#IF (PKDENABLE)
+  #INCLUDE "pkd.asm"
+#ENDIF
+;
+#IF (LCDENABLE)
+  #INCLUDE "lcd.asm"
+#ENDIF
+;
+#IF (LCDI2CENABLE)
+  #INCLUDE "lcdi2c.asm"
+#ENDIF
+;
+#IF (H8PENABLE)
+  #INCLUDE "h8p.asm"
+#ENDIF
+;
+#IF (GM7303ENABLE)
+  #INCLUDE "gm7303.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   SOUND MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - AY
+;  - SN
+;  - YM
+;  - SPK
+;  - SAA
+;
+#IF (AYENABLE)
+  #INCLUDE "ay.asm"
+#ENDIF
+;
+#IF (SNENABLE)
+  #INCLUDE "sn.asm"
+#ENDIF
+;
+#IF (YMENABLE)
+  #INCLUDE "ym.asm"
+#ENDIF
+;
+#IF (SPKENABLE)
+  #INCLUDE "spk.asm"
+#ENDIF
+;
+#IF (SAAENABLE)
+  #INCLUDE "saa.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   CHARACTER DEVICE MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - ASCI
+;  - Z2U
+;  - TSER
+;  - UART
+;  - DUART
+;  - SIO
+;  - SCC
+;  - EZ80UART
+;  - ACIA
+;  - SSER
+;  - DLPSER
+;  - SCON
+;  - UF
+;
+#IF (ASCIENABLE)
+  #INCLUDE "asci.asm"
+#ENDIF
+;
+#IF (Z2UENABLE)
+  #INCLUDE "z2u.asm"
+#ENDIF
+;
+#IF (TSERENABLE)
+  #INCLUDE "tser.asm"
+#ENDIF
+;
+#IF (UARTENABLE)
+  #INCLUDE "uart.asm"
+#ENDIF
+;
+#IF (DUARTENABLE)
+  #INCLUDE "duart.asm"
+#ENDIF
+;
+#IF (SIOENABLE)
+  #INCLUDE "sio.asm"
+#ENDIF
+;
+#IF (SCCENABLE)
+  #INCLUDE "scc.asm"
+#ENDIF
+;
+#IF (EZ80UARTENABLE)
+  #INCLUDE "ez80uart.asm"
+#ENDIF
+;
+#IF (ACIAENABLE)
+  #INCLUDE "acia.asm"
+#ENDIF
+;
+#IF (SSERENABLE)
+  #INCLUDE "sser.asm"
+#ENDIF
+;
+#IF (DLPSERENABLE)
+  #INCLUDE "dlpser.asm"
+#ENDIF
+;
+#IF (SCONENABLE)
+  #INCLUDE "scon.asm"
+#ENDIF
+;
+#IF (UFENABLE)
+  #INCLUDE "uf.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   PARALLEL DEVICE MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - LPT
+;  - PIO
+;
+#IF (LPTENABLE)
+  #INCLUDE "lpt.asm"
+#ENDIF
+;
+#IF (PIOENABLE)
+  #INCLUDE "pio.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   REAL-TIME CLOCK / NON-VOLATILE MEMORY MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - DSRTC
+;  - DS1501RTC
+;  - BQRTC
+;  - SIMRTC
+;  - DS7RTC
+;  - DS5RTC
+;  - RP5RTC
+;  - EZ80RTC
+;  - PCRTC
+;  - MMRTC
+;  - DS12RTC
+;  - M6242RTC
+;  - INTRTC
+;
+#IF (DSRTCENABLE)
+  #INCLUDE "dsrtc.asm"
+#ENDIF
+;
+#IF (DS1501RTCENABLE)
+  #INCLUDE "ds1501rtc.asm"
+#ENDIF
+;
+#IF (BQRTCENABLE)
+  #INCLUDE "bqrtc.asm"
+#ENDIF
+;
+#IF (SIMRTCENABLE)
+  #INCLUDE "simrtc.asm"
+#ENDIF
+;
+#IF (DS7RTCENABLE)
+  #INCLUDE "ds7rtc.asm"
+#ENDIF
+;
+#IF (DS5RTCENABLE)
+  #INCLUDE "ds5rtc.asm"
+#ENDIF
+;
+#IF (RP5RTCENABLE)
+  #INCLUDE "rp5rtc.asm"
+#ENDIF
+;
+#IF (EZ80RTCENABLE)
+  #INCLUDE "ez80rtc.asm"
+#ENDIF
+;
+#IF (PCRTCENABLE)
+  #INCLUDE "pcrtc.asm"
+#ENDIF
+;
+#IF (MMRTCENABLE)
+  #INCLUDE "mmrtc.asm"
+#ENDIF
+;
+#IF (DS12RTCENABLE)
+  #INCLUDE "ds12rtc.asm"
+#ENDIF
+;
+#IF (M6242RTCENABLE)
+  #INCLUDE "m6242rtc.asm"
+#ENDIF
+;
+#IF (INTRTCENABLE)
+  #INCLUDE "intrtc.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   VIDEO DISPLAY MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - VDU
+;  - CVDU
+;  - VGA
+;  - GDC
+;  - TMS
+;  - EF
+;  - VRC
+;  - TVGA
+;  - XOS
+;
+#IF (VDUENABLE)
+  #INCLUDE "vdu.asm"
+#ENDIF
+;
+#IF (CVDUENABLE)
+  #INCLUDE "cvdu.asm"
+#ENDIF
+;
+#IF (VGAENABLE)
+  #INCLUDE "vga.asm"
+#ENDIF
+;
+#IF (GDCENABLE)
+  #INCLUDE "gdc.asm"
+#ENDIF
+;
+#IF (TMSENABLE)
+  #INCLUDE "tms.asm"
+#ENDIF
+;
+#IF (EFENABLE)
+  #INCLUDE "ef.asm"
+#ENDIF
+;
+#IF (VRCENABLE)
+  #INCLUDE "vrc.asm"
+#ENDIF
+;
+#IF (TVGAENABLE)
+  #INCLUDE "tvga.asm"
+#ENDIF
+;
+#IF (XOSENABLE)
+  #INCLUDE "xosera.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   KEYBOARD MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - KBD
+;  - PPK
+;  - MKY
+;  - NABUKBD
+;  - USB_KYB
+;  - TKY
+;  - KEMOJO
+;
+#IF (PPKENABLE)
+  #INCLUDE "ppk.asm"
+#ENDIF
+;
+#IF (PSKENABLE)
+  #INCLUDE "psk.asm"
+#ENDIF
+;
+#IF (MKYENABLE)
+  #INCLUDE "mky.asm"
+#ENDIF
+;
+#IF (NABUKBENABLE)
+  #INCLUDE "nabukb.asm"
+#ENDIF
+;
+#IF (USB_KYB)
+  #INCLUDE "usbkyb.asm"
+#ENDIF
+;
+#IF (TKYENABLE)
+  #INCLUDE "tky.asm"
+#ENDIF
+
+#IF (KEMOJOENABLE)
+  #INCLUDE "kemojo.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   TERMINAL MODULES
+;--------------------------------------------------------------------------------------------------
+;
+#IF (TERMENABLE)
+  #IF (VDAEMU == EMUTYP_TTY)
+    #INCLUDE "tty.asm"
+  #ENDIF
+  #IF (VDAEMU == EMUTYP_ANSI)
+    #INCLUDE "ansi.asm"
+  #ENDIF
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   DISK / STORAGE MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - MD
+;  - FD
+;  - RF
+;  - IDE
+;  - PPIDE
+;  - SD
+;  - HDSK
+;  - PPA
+;  - IMM
+;  - SYQ
+;  - CH
+;  - ESPSD
+;  - SCSI
+;  - CHSCSI
+;  - CHUFI
+;
+#IF (MDENABLE)
+  #INCLUDE "md.asm"
+#ENDIF
+;
+#IF (FDENABLE)
+  #INCLUDE "fd.asm"
+#ENDIF
+;
+;
+#IF (RFENABLE)
+  #INCLUDE "rf.asm"
+#ENDIF
+;
+#IF (IDEENABLE)
+  #INCLUDE "ide.asm"
+#ENDIF
+;
+#IF (PPIDEENABLE)
+  #INCLUDE "ppide.asm"
+#ENDIF
+;
+#IF (SDENABLE)
+  #INCLUDE "sd.asm"
+#ENDIF
+;
+#IF (HDSKENABLE)
+  #INCLUDE "hdsk.asm"
+#ENDIF
+;
+#IF (I2CEEPROMENABLE)
+  #INCLUDE "i2ceeprom.asm"
+#ENDIF
+;
+#IF (PPAENABLE)
+  #INCLUDE "ppa.asm"
+#ENDIF
+;
+#IF (IMMENABLE)
+  #INCLUDE "imm.asm"
+#ENDIF
+;
+#IF (SYQENABLE)
+  #INCLUDE "syq.asm"
+#ENDIF
+;
+#IF (CHENABLE)
+  #INCLUDE "ch.asm"
+#ENDIF
+;
+#IF (ESPSDENABLE)
+  #INCLUDE "espsd.asm"
+#ENDIF
+;
+#IF (SCSIENABLE)
+  #INCLUDE "scsi.asm"
+#ENDIF
+;
+#IF (USB_SCSI)
+  #INCLUDE "usbscsi.asm"
+#ENDIF
+;
+#IF (USB_UFI)
+  #INCLUDE "usbufi.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   MULTI-FUNCTION MODULES
+;--------------------------------------------------------------------------------------------------
+;
+;  - PRP (PRPCON, PRPSD)
+;  - PPP (PPPCON, PPPSD)
+;  - ESP (ESPCON, ESPSER)
+;
+#IF (PRPENABLE)
+  #INCLUDE "prp.asm"
+#ENDIF
+;
+#IF (PPPENABLE)
+  #INCLUDE "ppp.asm"
+#ENDIF
+;
+#IF (ESPENABLE)
+  #INCLUDE "esp.asm"
+#ENDIF
+;
+;--------------------------------------------------------------------------------------------------
+;   END OF DEVICE DRIVERS
+;--------------------------------------------------------------------------------------------------
+;
+	.DW	$0000			; END OF MODULES MARKER
+;
+HB_DRIVERS_END	.EQU	$
+;
+;==================================================================================================
 ; UTILITY FUNCTIONS
 ;==================================================================================================
 ;
+; UTIL AND PRTSUM ARE ASSEMBLED AFTER THE DEVICE DRIVERS SO THAT A
+; DRIVER CAN #DEFINE OPTIONS (E.G. USEDEBUG) THAT UTIL.ASM TESTS.
+;
 HB_UTIL_BEG	.EQU	$
+;
+; DEBUG ROUTINES IN UTIL.ASM (DUMP_BUFFER, TSTPT, TSTPTX) ARE ONLY
+; ASSEMBLED WHEN USEDEBUG IS DEFINED.  A DRIVER THAT NEEDS THEM
+; DOES #DEFINE USEDEBUG ITSELF.  THAT ONLY WORKS BECAUSE UTIL IS
+; ASSEMBLED AFTER THE DRIVERS.
 ;
 #DEFINE USEDELAY
 #INCLUDE "util.asm"
@@ -9063,526 +9623,6 @@ PS_STPARMAP	.DB	"NONENMNS"
 ;
 HB_PRTSUM_END	.EQU	$
 ;
-;==================================================================================================
-;   DEVICE DRIVERS
-;==================================================================================================
-;
-; *** ORDER OF MODULES INCLUDED BELOW MATTERS!!! ***
-;
-; THE ORDER OF INCLUSION BELOW DICTATES THE ORDER IN WHICH THE INIT
-; HANDLER OF EACH MODULE IS CALLED.  THE ORDER THAT DRIVERS ARE
-; REGISTERED IS AFFECTED BY THIS.
-;
-; EACH MODULE INCLUDED BELOW **MUST** HAVE THE STANDARD MODULE HEADER
-; AND TRAILER.
-;
-HB_DRIVERS_BEG	.EQU	$
-;
-; THE I2C HAL IS DRIVER CODE WITHOUT A MODULE HEADER, SO IT GOES
-; HERE, AHEAD OF HB_MODSTART, OUTSIDE THE MODULE LIST WALKED BY MODINIT.
-;
-#INCLUDE "bf_i2c.asm"
-;
-HB_MODSTART	.EQU	$
-;
-;--------------------------------------------------------------------------------------------------
-;   SYSTEM MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - FP
-;  - EZ80CPU
-;  - CHNATIVE
-;  - KIO
-;  - CTC
-;  - I2CPCF
-;  - I2CBIT
-;  - I2CEZ80
-;  - DMA
-;  - NABU
-;  - EZ80TMR
-;
-#IF (FPENABLE)
-  #INCLUDE "fp.asm"
-#ENDIF
-;
-#IF (CPUFAM == CPU_EZ80)
-  #INCLUDE "ez80cpu.asm"
-#ENDIF
-;
-#IF (USBENABLE)
-  #INCLUDE "usb.asm"
-#ENDIF
-;
-#IF (KIOENABLE)
-  #INCLUDE "kio.asm"
-#ENDIF
-;
-#IF (CTCENABLE)
-  #INCLUDE "ctc.asm"
-#ENDIF
-;
-#IF (SCTIMENABLE)
-  #INCLUDE "sctim.asm"
-#ENDIF
-;
-#IF (I2CPCFENABLE)
-  #INCLUDE "i2cpcf.asm"
-#ENDIF
-;
-#IF (I2CBITENABLE)
-  #INCLUDE "i2cbit.asm"
-#ENDIF
-;
-#IF (I2CEZ80ENABLE)
-  #INCLUDE "i2cez80.asm"
-#ENDIF
-;
-#IF (DMAENABLE)
-  #INCLUDE "dma.asm"
-#ENDIF
-;
-#IF (PLATFORM == PLT_NABU)
-  #INCLUDE "nabu.asm"
-#ENDIF
-;
-#IF (CPUFAM == CPU_EZ80)
-  #INCLUDE "ez80tmr.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   DSKY MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - ICM
-;  - PKD
-;  - LCD
-;  - H8P
-;  - GM7303
-;
-#IF (ICMENABLE)
-  #INCLUDE "icm.asm"
-#ENDIF
-;
-#IF (PKDENABLE)
-  #INCLUDE "pkd.asm"
-#ENDIF
-;
-#IF (LCDENABLE)
-  #INCLUDE "lcd.asm"
-#ENDIF
-;
-#IF (LCDI2CENABLE)
-  #INCLUDE "lcdi2c.asm"
-#ENDIF
-;
-#IF (H8PENABLE)
-  #INCLUDE "h8p.asm"
-#ENDIF
-;
-#IF (GM7303ENABLE)
-  #INCLUDE "gm7303.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   SOUND MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - AY
-;  - SN
-;  - YM
-;  - SPK
-;  - SAA
-;
-#IF (AYENABLE)
-  #INCLUDE "ay.asm"
-#ENDIF
-;
-#IF (SNENABLE)
-  #INCLUDE "sn.asm"
-#ENDIF
-;
-#IF (YMENABLE)
-  #INCLUDE "ym.asm"
-#ENDIF
-;
-#IF (SPKENABLE)
-  #INCLUDE "spk.asm"
-#ENDIF
-;
-#IF (SAAENABLE)
-  #INCLUDE "saa.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   CHARACTER DEVICE MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - ASCI
-;  - Z2U
-;  - TSER
-;  - UART
-;  - DUART
-;  - SIO
-;  - SCC
-;  - EZ80UART
-;  - ACIA
-;  - SSER
-;  - DLPSER
-;  - SCON
-;  - UF
-;
-#IF (ASCIENABLE)
-  #INCLUDE "asci.asm"
-#ENDIF
-;
-#IF (Z2UENABLE)
-  #INCLUDE "z2u.asm"
-#ENDIF
-;
-#IF (TSERENABLE)
-  #INCLUDE "tser.asm"
-#ENDIF
-;
-#IF (UARTENABLE)
-  #INCLUDE "uart.asm"
-#ENDIF
-;
-#IF (DUARTENABLE)
-  #INCLUDE "duart.asm"
-#ENDIF
-;
-#IF (SIOENABLE)
-  #INCLUDE "sio.asm"
-#ENDIF
-;
-#IF (SCCENABLE)
-  #INCLUDE "scc.asm"
-#ENDIF
-;
-#IF (EZ80UARTENABLE)
-  #INCLUDE "ez80uart.asm"
-#ENDIF
-;
-#IF (ACIAENABLE)
-  #INCLUDE "acia.asm"
-#ENDIF
-;
-#IF (SSERENABLE)
-  #INCLUDE "sser.asm"
-#ENDIF
-;
-#IF (DLPSERENABLE)
-  #INCLUDE "dlpser.asm"
-#ENDIF
-;
-#IF (SCONENABLE)
-  #INCLUDE "scon.asm"
-#ENDIF
-;
-#IF (UFENABLE)
-  #INCLUDE "uf.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   PARALLEL DEVICE MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - LPT
-;  - PIO
-;
-#IF (LPTENABLE)
-  #INCLUDE "lpt.asm"
-#ENDIF
-;
-#IF (PIOENABLE)
-  #INCLUDE "pio.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   REAL-TIME CLOCK / NON-VOLATILE MEMORY MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - DSRTC
-;  - DS1501RTC
-;  - BQRTC
-;  - SIMRTC
-;  - DS7RTC
-;  - DS5RTC
-;  - RP5RTC
-;  - EZ80RTC
-;  - PCRTC
-;  - MMRTC
-;  - DS12RTC
-;  - M6242RTC
-;  - INTRTC
-;
-#IF (DSRTCENABLE)
-  #INCLUDE "dsrtc.asm"
-#ENDIF
-;
-#IF (DS1501RTCENABLE)
-  #INCLUDE "ds1501rtc.asm"
-#ENDIF
-;
-#IF (BQRTCENABLE)
-  #INCLUDE "bqrtc.asm"
-#ENDIF
-;
-#IF (SIMRTCENABLE)
-  #INCLUDE "simrtc.asm"
-#ENDIF
-;
-#IF (DS7RTCENABLE)
-  #INCLUDE "ds7rtc.asm"
-#ENDIF
-;
-#IF (DS5RTCENABLE)
-  #INCLUDE "ds5rtc.asm"
-#ENDIF
-;
-#IF (RP5RTCENABLE)
-  #INCLUDE "rp5rtc.asm"
-#ENDIF
-;
-#IF (EZ80RTCENABLE)
-  #INCLUDE "ez80rtc.asm"
-#ENDIF
-;
-#IF (PCRTCENABLE)
-  #INCLUDE "pcrtc.asm"
-#ENDIF
-;
-#IF (MMRTCENABLE)
-  #INCLUDE "mmrtc.asm"
-#ENDIF
-;
-#IF (DS12RTCENABLE)
-  #INCLUDE "ds12rtc.asm"
-#ENDIF
-;
-#IF (M6242RTCENABLE)
-  #INCLUDE "m6242rtc.asm"
-#ENDIF
-;
-#IF (INTRTCENABLE)
-  #INCLUDE "intrtc.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   VIDEO DISPLAY MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - VDU
-;  - CVDU
-;  - VGA
-;  - GDC
-;  - TMS
-;  - EF
-;  - VRC
-;  - TVGA
-;  - XOS
-;
-#IF (VDUENABLE)
-  #INCLUDE "vdu.asm"
-#ENDIF
-;
-#IF (CVDUENABLE)
-  #INCLUDE "cvdu.asm"
-#ENDIF
-;
-#IF (VGAENABLE)
-  #INCLUDE "vga.asm"
-#ENDIF
-;
-#IF (GDCENABLE)
-  #INCLUDE "gdc.asm"
-#ENDIF
-;
-#IF (TMSENABLE)
-  #INCLUDE "tms.asm"
-#ENDIF
-;
-#IF (EFENABLE)
-  #INCLUDE "ef.asm"
-#ENDIF
-;
-#IF (VRCENABLE)
-  #INCLUDE "vrc.asm"
-#ENDIF
-;
-#IF (TVGAENABLE)
-  #INCLUDE "tvga.asm"
-#ENDIF
-;
-#IF (XOSENABLE)
-  #INCLUDE "xosera.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   KEYBOARD MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - KBD
-;  - PPK
-;  - MKY
-;  - NABUKBD
-;  - USB_KYB
-;  - TKY
-;  - KEMOJO
-;
-#IF (PPKENABLE)
-  #INCLUDE "ppk.asm"
-#ENDIF
-;
-#IF (PSKENABLE)
-  #INCLUDE "psk.asm"
-#ENDIF
-;
-#IF (MKYENABLE)
-  #INCLUDE "mky.asm"
-#ENDIF
-;
-#IF (NABUKBENABLE)
-  #INCLUDE "nabukb.asm"
-#ENDIF
-;
-#IF (USB_KYB)
-  #INCLUDE "usbkyb.asm"
-#ENDIF
-;
-#IF (TKYENABLE)
-  #INCLUDE "tky.asm"
-#ENDIF
-
-#IF (KEMOJOENABLE)
-  #INCLUDE "kemojo.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   TERMINAL MODULES
-;--------------------------------------------------------------------------------------------------
-;
-#IF (TERMENABLE)
-  #IF (VDAEMU == EMUTYP_TTY)
-    #INCLUDE "tty.asm"
-  #ENDIF
-  #IF (VDAEMU == EMUTYP_ANSI)
-    #INCLUDE "ansi.asm"
-  #ENDIF
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   DISK / STORAGE MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - MD
-;  - FD
-;  - RF
-;  - IDE
-;  - PPIDE
-;  - SD
-;  - HDSK
-;  - PPA
-;  - IMM
-;  - SYQ
-;  - CH
-;  - ESPSD
-;  - SCSI
-;  - CHSCSI
-;  - CHUFI
-;
-#IF (MDENABLE)
-  #INCLUDE "md.asm"
-#ENDIF
-;
-#IF (FDENABLE)
-  #INCLUDE "fd.asm"
-#ENDIF
-;
-;
-#IF (RFENABLE)
-  #INCLUDE "rf.asm"
-#ENDIF
-;
-#IF (IDEENABLE)
-  #INCLUDE "ide.asm"
-#ENDIF
-;
-#IF (PPIDEENABLE)
-  #INCLUDE "ppide.asm"
-#ENDIF
-;
-#IF (SDENABLE)
-  #INCLUDE "sd.asm"
-#ENDIF
-;
-#IF (HDSKENABLE)
-  #INCLUDE "hdsk.asm"
-#ENDIF
-;
-#IF (I2CEEPROMENABLE)
-  #INCLUDE "i2ceeprom.asm"
-#ENDIF
-;
-#IF (PPAENABLE)
-  #INCLUDE "ppa.asm"
-#ENDIF
-;
-#IF (IMMENABLE)
-  #INCLUDE "imm.asm"
-#ENDIF
-;
-#IF (SYQENABLE)
-  #INCLUDE "syq.asm"
-#ENDIF
-;
-#IF (CHENABLE)
-  #INCLUDE "ch.asm"
-#ENDIF
-;
-#IF (ESPSDENABLE)
-  #INCLUDE "espsd.asm"
-#ENDIF
-;
-#IF (SCSIENABLE)
-  #INCLUDE "scsi.asm"
-#ENDIF
-;
-#IF (USB_SCSI)
-  #INCLUDE "usbscsi.asm"
-#ENDIF
-;
-#IF (USB_UFI)
-  #INCLUDE "usbufi.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   MULTI-FUNCTION MODULES
-;--------------------------------------------------------------------------------------------------
-;
-;  - PRP (PRPCON, PRPSD)
-;  - PPP (PPPCON, PPPSD)
-;  - ESP (ESPCON, ESPSER)
-;
-#IF (PRPENABLE)
-  #INCLUDE "prp.asm"
-#ENDIF
-;
-#IF (PPPENABLE)
-  #INCLUDE "ppp.asm"
-#ENDIF
-;
-#IF (ESPENABLE)
-  #INCLUDE "esp.asm"
-#ENDIF
-;
-;--------------------------------------------------------------------------------------------------
-;   END OF DEVICE DRIVERS
-;--------------------------------------------------------------------------------------------------
-;
-	.DW	$0000			; END OF MODULES MARKER
-;
-HB_DRIVERS_END	.EQU	$
 ;
 ;
 ;
@@ -9728,13 +9768,11 @@ STR_BANNER	.DB	"\r\n\nRomWBW HBIOS v", BIOSVER, ", ", TIMESTAMP
 STR_PLATFORM	.DB	PLATFORM_NAME
 		.DB	"$"
 STR_CONSOLE	.DB	"\r\n\n  Console on Unit #$"
-STR_BADINT	.DB	"\r\n*** BAD INT ***\r\n$"
 STR_LOWBAT	.DB	"\r\n\n+++ LOW BATTERY +++$"
 ;
 STR_PANIC	.TEXT	"\r\n\n*** PANIC ***$"
 STR_SYSCHK	.TEXT	"\r\n\n*** HBIOS: $"
 STR_HALT	.TEXT	"\r\n\n*** System Halted ***$"
-STR_CONTINUE	.TEXT	"\r\nContinue (Y/N)? $"
 ;
 #IF (BOOT_PRETTY)
 #INCLUDE "plt_pretty.inc"
@@ -9936,9 +9974,9 @@ SLACK		.EQU	BNKTOP - $
 	.ECHO "EXTAPI         \t" \ .ECHO HB_EXTAPI_BEG \ .ECHO "\t" \ .ECHO HB_EXTAPI_END - HB_EXTAPI_BEG \ .ECHO "\n"
 	.ECHO "SYSAPI         \t" \ .ECHO HB_SYSAPI_BEG \ .ECHO "\t" \ .ECHO HB_SYSAPI_END - HB_SYSAPI_BEG \ .ECHO "\n"
 	.ECHO "INTFUNC        \t" \ .ECHO HB_INTFUNC_BEG \ .ECHO "\t" \ .ECHO HB_INTFUNC_END - HB_INTFUNC_BEG \ .ECHO "\n"
+	.ECHO "DRIVERS        \t" \ .ECHO HB_DRIVERS_BEG \ .ECHO "\t" \ .ECHO HB_DRIVERS_END - HB_DRIVERS_BEG \ .ECHO "\n"
 	.ECHO "UTIL           \t" \ .ECHO HB_UTIL_BEG \ .ECHO "\t" \ .ECHO HB_UTIL_END - HB_UTIL_BEG \ .ECHO "\n"
 	.ECHO "PRTSUM         \t" \ .ECHO HB_PRTSUM_BEG \ .ECHO "\t" \ .ECHO HB_PRTSUM_END - HB_PRTSUM_BEG \ .ECHO "\n"
-	.ECHO "DRIVERS        \t" \ .ECHO HB_DRIVERS_BEG \ .ECHO "\t" \ .ECHO HB_DRIVERS_END - HB_DRIVERS_BEG \ .ECHO "\n"
 	.ECHO "FONTS          \t" \ .ECHO HB_FONTS_BEG \ .ECHO "\t" \ .ECHO HB_FONTS_END - HB_FONTS_BEG \ .ECHO "\n"
 	.ECHO "DATA           \t" \ .ECHO HB_DATA_BEG \ .ECHO "\t" \ .ECHO HB_DATA_END - HB_DATA_BEG \ .ECHO "\n"
 	.ECHO "SLACK          \t" \ .ECHO HB_END \ .ECHO "\t" \ .ECHO SLACK \ .ECHO "\n"

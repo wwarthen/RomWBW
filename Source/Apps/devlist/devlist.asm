@@ -744,13 +744,13 @@ prtchr:
 	push	de
 	push	hl
 
+	push	af
+
 #ifdef CPM
 	; print the character via BDOS
-	push	af
 	ld	e,a		; character to print in E
 	ld	c,$02		; BDOS function to output a character
 	call	bdos		; do it
-	pop	af
 #endif
 
 #ifdef HBIOS
@@ -760,6 +760,8 @@ prtchr:
 	ld	b,BF_CIOOUT	; HBIOS func: output char
 	rst	08		; HBIOS outputs character
 #endif
+
+	pop	af
 
 	; update current screen column
 	ld	hl,col		; hl points to col value

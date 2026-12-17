@@ -413,12 +413,7 @@ ACIA_INITDEV:
 ACIA_INITDEV0:
 ;
 #IF (ACIADEBUG)
-        CALL    NEWLINE
-        PRTS("ACIA$")
-        LD      A,(IY+DDB_DEVNUM)
-        CALL    PRTDEC8
-        CALL    COUT
-        CALL    PC_COLON
+        CALL    DRV_PRTTAG_NL           ; ANNOUNCE DEVICE
 #ENDIF
 ;
         ; TEST FOR -1 WHICH MEANS USE CURRENT CONFIG (JUST REINIT)
@@ -647,13 +642,9 @@ ACIA_DETECT2:
 ;
 ACIA_PRTCFG:
         ; ANNOUNCE PORT
-        CALL    NEWLINE                 ; FORMATTING
-        PRTS("ACIA$")                   ; FORMATTING
-        LD      A,(IY+DDB_DEVNUM)       ; DEVICE NUM
-        CALL    PRTDEC8                 ; PRINT DEVICE NUM
-        PRTS(": IO=0x$")                ; FORMATTING
+        CALL    DRV_PRTTAG_NL		; ANNOUNCE DEVICE (TAG, DEVNUM, ':')
         LD      A,(IY+ACIA_DDB_BASE)    ; GET BASE PORT
-        CALL    PRTHEXBYTE              ; PRINT BASE PORT
+        CALL    DRV_PRTIO              ; PRINT BASE PORT
 
         ; PRINT THE ACIA TYPE
         CALL    PC_SPACE                ; FORMATTING

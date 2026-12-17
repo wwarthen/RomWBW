@@ -82,10 +82,9 @@ KMJ_STATUS      .DB      0
 ;
 KEMOJO_INIT:
         LD      IY,KEMOJO_DDB           ; POINTER TO DDB
-        CALL    NEWLINE                 ; FORMATTING
-        PRTS("KEMOJO: IO=0x$")          ; DISPLAY
+        CALL    DRV_PRTTAG_NL		; ANNOUNCE DEVICE
         LD      A,KEMOJOBASE           ; PORT SETTING
-        CALL    PRTHEXBYTE
+        CALL    DRV_PRTIO
 ;
         ; INITIALIZE THE ACE UART (ASYNCHRONOUS COMMUNICATIONS ELEMENT, AKA TL16C500)
         XOR	A		; A := 0
