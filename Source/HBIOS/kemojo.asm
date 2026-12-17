@@ -252,7 +252,7 @@ SCANCODE_TO_ASCII:
         JR      LOOKUP_CODE
 NOT_SHIFTED:
         LD      A,D
-        AND     KBD_CTRL
+        AND     KBD_CAPSLCK
         JR      Z,USE_NORMAL
         LD      DE,KEYTBL_US_CAPS
         JR      LOOKUP_CODE
@@ -263,8 +263,26 @@ LOOKUP_CODE:
         LD      H,0         ; HL := SCAN CODE
         ADD     HL,DE       ; HL := ADDR OF (TABLE + SCAN CODE)
         POP     DE
-        POP     AF
         LD      E,(HL)      ; E := TABLE{SCAN CODE] (D HAS KEYSTATE)
+        ; ADJUST KEYCODE FOR CONTROL MODIFIER (BORROWED FROM PPK.ASM)
+	LD	A,D
+	AND	KBD_CTRL
+	JR	Z,NOT_CONTROL
+	LD	A,E                     ; ASCII CODE INTO A FROM E
+        CP      'a'                     ; COMPARE TO LOWERCASE A
+        JR      C,KMJ_CTRL1             ; BELOW IT, BYPASS
+        CP      'z' + 1                 ; COMPARE TO LOWERCASE Z
+        JR      NC,KMJ_CTRL1            ; ABOVE IT, BYPASS
+        RES     5,A                     ; KEYCODE IN LOWERCASE A-Z RANGE CLEAR BIT 5 TO MAKE IT UPPERCASE
+KMJ_CTRL1:
+        CP      '@'                     ; COMPARE TO @
+        JR      C,NOT_CONTROL           ; BELOW IT, BYPASS
+        CP      '_' + 1                 ; COMPARE TO _
+        JR      NC,NOT_CONTROL          ; ABOVE IT, BYPASS
+        RES     6,A                     ; CONVERT TO CONTROL VALUE BY CLEARING BIT 6
+        LD      E,A                     ; UPDATE KEYCODE TO CONTROL VALUE
+NOT_CONTROL:
+	POP	AF
         RET
 
 KMJ_DECODE:
