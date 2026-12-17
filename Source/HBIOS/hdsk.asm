@@ -468,7 +468,7 @@ HDSK_DUMP_RW_Z:
 ; STRING DATA
 ;=============================================================================
 ;
-HDSK_STR_TAG		.TEXT	"HDSK$"
+HDSK_STR_TAG		.DB	"HDSK",0
 ;
 HDSK_CMD_STR_TBL:
 	.DW	HDSK_STR_CMD_NONE

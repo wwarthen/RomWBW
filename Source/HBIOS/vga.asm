@@ -142,11 +142,11 @@ VGA_INIT1:
 	; DISPLAY CONSOLE DIMENSIONS
 	LD	A,VGA_COLS
 	CALL	PC_SPACE
-	CALL	PRTDECB
+	CALL	PRTDEC8
 	LD	A,'X'
 	CALL	COUT
 	LD	A,VGA_ROWS
-	CALL	PRTDECB
+	CALL	PRTDEC8
 	PRTS(" TEXT$")
 
 	; HARDWARE INITIALIZATION
@@ -1039,7 +1039,7 @@ REGS_VGA:
 	.DB	$FF		; END MARKER
 #ENDIF
 ;
-VGA_STR_TAG	.TEXT	"VGA$"
+VGA_STR_TAG	.DB	"VGA",0
 ;
 ;==================================================================================================
 ;   VGA DRIVER - DEVICE DATA BLOCK

@@ -91,7 +91,7 @@ YM_DDB:
 		.DB	ERR_NONE		; DEVICE STATUS (HBIOS STATUS)
 		.DW	YM_STR_TAG		; DRIVER TAG STRING PTR
 ;
-YM_STR_TAG	.TEXT	"YM$"
+YM_STR_TAG	.DB	"YM",0
 ;
 ;------------------------------------------------------------------------------
 ; YM2162 Initialization

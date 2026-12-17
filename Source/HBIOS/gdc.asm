@@ -350,7 +350,7 @@ GDC_ATTR	.DB	0	; CURRENT ATTRIBUTES
 GDC_COLOR	.DB	0	; CURRENT COLOR
 GDC_POS		.DW 	0	; CURRENT DISPLAY POSITION
 ;
-GDC_STR_TAG	.TEXT	"GDC$"
+GDC_STR_TAG	.DB	"GDC",0
 ;
 ;==================================================================================================
 ;   GDC DRIVER - DEVICE DATA BLOCK

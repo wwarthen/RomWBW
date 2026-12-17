@@ -416,7 +416,7 @@ ACIA_INITDEV0:
         CALL    NEWLINE
         PRTS("ACIA$")
         LD      A,(IY+DDB_DEVNUM)
-        CALL    PRTDECB
+        CALL    PRTDEC8
         CALL    COUT
         CALL    PC_COLON
 #ENDIF
@@ -650,7 +650,7 @@ ACIA_PRTCFG:
         CALL    NEWLINE                 ; FORMATTING
         PRTS("ACIA$")                   ; FORMATTING
         LD      A,(IY+DDB_DEVNUM)       ; DEVICE NUM
-        CALL    PRTDECB                 ; PRINT DEVICE NUM
+        CALL    PRTDEC8                 ; PRINT DEVICE NUM
         PRTS(": IO=0x$")                ; FORMATTING
         LD      A,(IY+ACIA_DDB_BASE)    ; GET BASE PORT
         CALL    PRTHEXBYTE              ; PRINT BASE PORT
@@ -685,7 +685,7 @@ ACIA_TYPE_MAP:
                 .DW     ACIA_STR_NONE
                 .DW     ACIA_STR_ACIA
 
-ACIA_STR_TAG    .TEXT   "ACIA$"
+ACIA_STR_TAG    .DB   "ACIA",0
 ACIA_STR_NONE   .DB     "<NOT PRESENT>$"
 ACIA_STR_ACIA   .DB     "ACIA$"
 ;

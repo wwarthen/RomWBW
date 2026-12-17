@@ -53,6 +53,8 @@
 ;                    Handle edge cases in /B
 ;   2026-12-11 [WBW] <unit> without .<slice> assigns slice 0 (it unassigned
 ;                    the drive)
+;   2026-12-14 [WBW] HBIOS DIOTAG now returns tag + device number
+;   2026-12-15 [WBW] HBIOS DIOTAG name is now null terminated
 ;
 ;===============================================================================
 ; Definitions
@@ -457,29 +459,14 @@ findunit:
 	ld	b,e		; use device count for loop count
 	ld	c,0		; use C for device index
 findunit1:
-	; build device name (tag and device number) in tmpstr
+	; get device name (tag and device number, e.g., "IDE0")
 	push	bc		; preserve loop control
 	ld	a,c		; unit to a
-	call	gettag		; de := device tag
-	ex	de,hl		; hl := device tag
-	ld	de,tmpstr	; destination is tmpstr
-	call	strcpy		; copy to tmpstr, de := end of string
-	pop	bc		; recover unit in c
-	push	bc		; ... and save again
-	push	de		; save end of string
-	ld	b,BF_DIODEVICE	; hbios func: report device info
-	rst	08		; call hbios, e := device number
-	pop	iy		; iy := end of string
-	ld	h,0		; msb always 0
-	ld	l,e		; device number to l
-	call	bindec		; convert to decimal, store at IY
-	xor	a		; null
-	ld	(iy),a		; terminate string
+	call	gettag		; de := device name
 ;
 	; Compare to requested device name
 	ld	hl,namestr	; Compare namestr
-	ld	de,tmpstr	; ... to tmpstr
-	call	strcmp		; ... using strcmp
+	call	strcmp		; ... to device name using strcmp
 	pop	bc		; recover loop control
 	jr	z,findunit2	; if matched, all done
 	inc	c		; next HBIOS disk unit
@@ -561,7 +548,7 @@ devlist1:
 	ld	de,msgdisk	; prefix
 	call	prtstr		; print it
 	ld	a,c		; device to A
-	call	prtdecb		; print disk unit number
+	call	prtdec8		; print disk unit number
 	ld	b,15		; pad to col 15
 	call	pad		; do it
 	ld	a,c		; device to A
@@ -1277,7 +1264,7 @@ prtdrp:
 	ld	de,indent	; indent
 	call	prtstr		; ... to look nice
 	pop	af		; recover count
-	call	prtdecb		; print it
+	call	prtdec8		; print it
 	ld	de,msgdrp	; description
 	jp	prtstr		; print it and return
 ;
@@ -1377,12 +1364,12 @@ bufsum:
 	call	crlf2		; formatting
 	ld	de,msgbuf1	; "disk buffer bytes: "
 	call	prtstr		; print it
-	call	prtdecw		; needed
+	call	prtdec16		; needed
 	ld	de,msgbuf2	; " needed, "
 	call	prtstr		; print it
 	ex	de,hl		; de := needed
 	ld	hl,(bpdbs)	; available
-	call	prtdecw		; print it
+	call	prtdec16		; print it
 	push	de		; save needed
 	ld	de,msgbuf3	; " available"
 	call	prtstr		; print it
@@ -1717,7 +1704,7 @@ showone:
 	pop	hl		; recover HL
 	inc	hl		; point to slice num
 	ld	a,(hl)		; load slice num
-	call	prtdecb		; print it
+	call	prtdec8		; print it
 ;
 	; render the map entry in unit.slice format
 	ld	b,20		; move to col 20
@@ -1735,11 +1722,11 @@ showone:
 	; render the map entry in unit.slice format
 	dec	hl		; point to unit number
 	ld	a,(hl)		; get unit number
-	call	prtdecb		; print it
+	call	prtdec8		; print it
 	call	prtdot		; separator
 	inc	hl		; point to slice number
 	ld	a,(hl)		; get slice number
-	call	prtdecb		; print it
+	call	prtdec8		; print it
 ;
 	ret
 ;
@@ -1815,42 +1802,33 @@ prtdevu1:	; handle ram/rom
 prtdevu2:
 	call	prtstr		; print the device mnemonic
 	ld	a,b		; load unit num
-	jr	prtdevx		; print it and return
+	call	prtdec8		; print unit number
+	jr	prtdevx		; and return
 ;
 prtdevw:	; WBW mode
-	push	af		; save unit
-	call	gettag		; de := device tag
-	call	prtstr		; print the device mnemonic
-	pop	af		; recover unit
-	ld	c,a		; unit to c
-	ld	b,BF_DIODEVICE	; hbios func: report device info
-	rst	08		; call hbios, e := device number
-	ld	a,e		; load device number
+	call	gettag		; de := device name (tag + device number)
+	call	prtstr		; print it
 ;
 prtdevx:
-	call	prtdecb		; print unit number
 	pop	hl		; recover hl
 	pop	de		; recover de
 	pop	bc		; recover bc
 	ret
 ;
-; Get the driver tag (device name, e.g., "IDE") of the HBIOS disk unit
-; in A as a null terminated string.  "???" if it can not be determined.
-; Returns DE = tag string
+; Get the device name (driver tag and device number, e.g., "IDE0") of
+; the HBIOS disk unit in A as a null terminated string.  "???" if it
+; can not be determined.
+; Returns DE = device name string
 ;
 gettag:
 	ld	e,a		; unit to e
 	ld	bc,BC_SYSGET_DIOTAG ; hbios func: get disk unit tag
 	ld	hl,tagbuf	; buffer for tag
-	rst	08		; call hbios, b := tag length
+	rst	08		; call hbios, null terminated name
 	ld	de,devunk	; assume unknown
 	or	a		; success?
 	ret	nz		; if not, return unknown
-	ld	hl,tagbuf	; start of tag
-	ld	a,b		; tag length
-	call	addhl		; point to terminating '$'
-	ld	(hl),0		; replace with null
-	ld	de,tagbuf	; return tag
+	ld	de,tagbuf	; return name
 	ret
 ;
 ; Check that specified drive num is valid
@@ -2040,82 +2018,52 @@ hexconv:
 	daa
 	ret
 ;
-; Print value of A or HL in decimal with leading zero suppression
-; Use prtdecb for A or prtdecw for HL
+; Print A (prtdec8) or HL (prtdec16) in decimal, no leading zeroes.
+; All registers preserved.
 ;
-prtdecb:
+prtdec8:
 	push	hl
+	ld	l,a		; HL := A
 	ld	h,0
-	ld	l,a
-	call	prtdecw		; print it
+	call	prtdec16
 	pop	hl
 	ret
 ;
-prtdecw:
+prtdec16:
 	push	af
 	push	bc
-	push	de
 	push	hl
-	call	prtdec0
+	call	prtdec1
 	pop	hl
-	pop	de
 	pop	bc
 	pop	af
 	ret
 ;
-prtdec0:
-	ld	e,'0'
-	ld	bc,-10000
-	call	prtdec1
-	ld	bc,-1000
-	call	prtdec1
-	ld	bc,-100
-	call	prtdec1
-	ld	c,-10
-	call	prtdec1
-	ld	e,0
-	ld	c,-1
+; Divide HL by 10 and print the remainder as the last digit, after
+; first calling itself to print the quotient if it is not zero.  Uses
+; up to 4 bytes of stack per digit (20 bytes for 5 digits).
+;
 prtdec1:
-	ld	a,'0' - 1
+	; HL := HL / 10, A := remainder
+	ld	b,16		; 16 bits
+	xor	a		; remainder := 0
 prtdec2:
-	inc	a
-	add	hl,bc
-	jr	c,prtdec2
-	sbc	hl,bc
-	cp	e
-	ret	z
-	ld	e,0
-	call	prtchr
-	ret
-;
-; Convert binary number in HL to a decimal string
-; stored at IY
-;
-bindec:
-	ld	e,'0'
-	ld	bc,-10000
-	call	bindec1
-	ld	bc,-1000
-	call	bindec1
-	ld	bc,-100
-	call	bindec1
-	ld	c,-10
-	call	bindec1
-	ld	e,0
-	ld	c,-1
-bindec1:
-	ld	a,'0' - 1
-bindec2:
-	inc	a
-	add	hl,bc
-	jr	c,bindec2
-	sbc	hl,bc
-	cp	e
-	ret	z
-	ld	e,0
-	ld	(iy),a
-	inc	iy
-	ret
+	add	hl,hl		; shift HL left, high bit into carry
+	rla			; ... and into remainder
+	cp	10		; remainder >= 10?
+	jr	c,prtdec3	; if not, quotient bit is 0
+	sub	10		; else subtract 10
+	inc	l		; ... and set quotient bit
+prtdec3:
+	djnz	prtdec2		; loop for all bits
+	push	af		; save this digit
+	ld	a,h		; quotient zero?
+	or	l
+	call	nz,prtdec1	; if not, print higher digits first
+	pop	af		; recover digit
+	add	a,'0'		; make it ASCII
+	jp	prtchr		; print it and return
+
 ;
 ; Print a byte buffer in hex pointed to by DE
 ; Register A has size of buffer

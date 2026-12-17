@@ -1033,7 +1033,7 @@ XOS_COPPER:
 		.DW	$1800,$0010	; STM 	XR_PA_GFX_CTRL	; blank playfield A
 		.DW	$2BFF		; VPOS	#V_EOF		; wait until end of frame
 ;
-XOS_STR_TAG	.TEXT	"XOSERA$"
+XOS_STR_TAG	.DB	"XOSERA",0
 ;
 ;==================================================================================================
 ;   XOSERA DRIVER - DEVICE DATA BLOCK

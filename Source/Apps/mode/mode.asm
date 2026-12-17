@@ -43,7 +43,7 @@
 ; Definitions
 ;===============================================================================
 ;
-stksiz	.equ	$40		; Working stack size
+stksiz	.equ	$60		; Working stack size (prtdec32 recursion)
 ;
 restart	.equ	$0000		; CP/M restart vector
 bdos	.equ	$0005		; BDOS invocation vector
@@ -416,7 +416,7 @@ prtcom:
 	ld	de,strcom
 	call	prtstr
 	ld	a,(unit)
-	call	prtdecb
+	call	prtdec8
 	ld	a,':'
 	call	prtchr
 	ld	a,' '
@@ -442,9 +442,7 @@ prtcom1:
 	ld	h,0		; setup H for decode routine
 	ld	de,75		; set DE to baud rate decode constant
 	call	decode		; decode baud rate, DE:HL := baud rate
-	ld	bc,bcdtmp	; point to temp bcd buffer
-	call	bin2bcd		; convert baud to BCD
-	call	prtbcd		; and print in decimal
+	call	prtdec32	; and print in decimal
 	pop	de		; restore line characteristics
 ;
 	; print parity
@@ -666,53 +664,61 @@ hexconv:
 	daa	
 	ret
 ;
-; Print value of A or HL in decimal with leading zero suppression
-; Use prtdecb for A or prtdecw for HL
+; Print A (prtdec8) or DE:HL (prtdec32) in decimal, no leading zeroes.
+; All registers preserved.
 ;
-prtdecb:
+prtdec8:
+	push	de
 	push	hl
+	ld	l,a		; DE:HL := A
 	ld	h,0
-	ld	l,a
-	call	prtdecw		; print it
+	ld	d,h
+	ld	e,h
+	call	prtdec32
 	pop	hl
+	pop	de
 	ret
 ;
-prtdecw:
+prtdec32:
 	push	af
 	push	bc
 	push	de
 	push	hl
-	call	prtdec0
+	call	prtdec1
 	pop	hl
 	pop	de
 	pop	bc
 	pop	af
 	ret
 ;
-prtdec0:
-	ld	e,'0'
-	ld	bc,-10000
-	call	prtdec1
-	ld	bc,-1000
-	call	prtdec1
-	ld	bc,-100
-	call	prtdec1
-	ld	c,-10
-	call	prtdec1
-	ld	e,0
-	ld	c,-1
+; Divide DE:HL by 10 and print the remainder as the last digit, after
+; first calling itself to print the quotient if it is not zero.  Uses
+; up to 4 bytes of stack per digit (40 bytes for 10 digits).
+;
 prtdec1:
-	ld	a,'0' - 1
+	; DE:HL := DE:HL / 10, A := remainder
+	ld	b,32		; 32 bits
+	xor	a		; remainder := 0
 prtdec2:
-	inc	a
-	add	hl,bc
-	jr	c,prtdec2
-	sbc	hl,bc
-	cp	e
-	ret	z
-	ld	e,0
-	call	prtchr
-	ret
+	add	hl,hl		; shift DE:HL left
+	rl	e		; ...
+	rl	d		; ... high bit into carry
+	rla			; ... and into remainder
+	cp	10		; remainder >= 10?
+	jr	c,prtdec3	; if not, quotient bit is 0
+	sub	10		; else subtract 10
+	inc	l		; ... and set quotient bit
+prtdec3:
+	djnz	prtdec2		; loop for all bits
+	push	af		; save this digit
+	ld	a,h		; quotient zero?
+	or	l
+	or	d
+	or	e
+	call	nz,prtdec1	; if not, print higher digits first
+	pop	af		; recover digit
+	add	a,'0'		; make it ASCII
+	jp	prtchr		; print it and return
 ;
 ; Start a new line
 ;
@@ -985,7 +991,6 @@ err2:	; without the string
 ;
 #include "encode.asm"
 #include "decode.asm"
-#include "bcd.asm"
 ;
 ;===============================================================================
 ; Storage Section
@@ -998,7 +1003,6 @@ unit	.db	0		; source unit
 unamod	.db	0		; $FF indicates UNA UBIOS active
 ;
 tmpstr	.fill	9,0		; temporary string of up to 8 chars, zero term
-bcdtmp	.fill	5,0		; temporary bcd number storage
 ;
 comcnt	.db	0		; count of com ports
 comatr	.db	0		; com port attributes
@@ -1018,10 +1022,10 @@ stack	.equ	$		; stack top
 ; Messages
 ;
 indent	.db	"   ",0
-msgban1	.db	"MODE v1.2, 24-Jul-2018",0
+msgban1	.db	"MODE v1.3, 16-Dec-2026",0
 msghb	.db	" [HBIOS]",0
 msgub	.db	" [UBIOS]",0
-msgban2	.db	"Copyright (C) 2017, Wayne Warthen, GNU GPL v3",0
+msgban2	.db	"Copyright (C) 2026, Wayne Warthen, GNU GPL v3",0
 msguse	.db	"Usage: MODE COM<n>: [<baud>[,<parity>[,<databits>[,<stopbits>]]]] [/P]",13,10
 	.db	"  ex. MODE /?                (display version and usage)",13,10
 	.db	"      MODE                   (display config of all serial ports)",13,10

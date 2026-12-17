@@ -36,6 +36,7 @@
 ;   2024-06-30 [MR ] Display values in decimal rather than hexadecimal
 ;   2024-07-24 [MR ] Also display value in Hours-Mins-Secs format
 ;   2025-09-25 [MR ] Add the option to set the system timer back to zero
+;   2026-12-16 [WBW] Improve B2D routine
 ;_______________________________________________________________________________
 ;
 ; Includes binary-to-decimal subroutine by Alwin Henseler
@@ -52,7 +53,7 @@
 ; Definitions
 ;===============================================================================
 ;
-STKSIZ		.EQU	$40		; Working stack size
+STKSIZ		.EQU	$60		; Working stack size (B2D recursion)
 ;
 RESTART		.EQU	$0000		; CP/M restart vector
 BDOS		.EQU	$0005		; BDOS invocation vector
@@ -491,54 +492,6 @@ HEXCONV:
 	DAA
 	RET
 ;
-; Print value of A or HL in decimal with leading zero suppression
-; Use prtdecb for A or prtdecw for HL
-;
-PRTDECB:
-	PUSH	HL
-	LD	H,0
-	LD	L,A
-	CALL	PRTDECW			; print it
-	POP	HL
-	RET
-;
-PRTDECW:
-	PUSH	AF
-	PUSH	BC
-	PUSH	DE
-	PUSH	HL
-	CALL	PRTDEC0
-	POP	HL
-	POP	DE
-	POP	BC
-	POP	AF
-	RET
-;
-PRTDEC0:
-	LD	E,'0'
-	LD	BC,-10000
-	CALL	PRTDEC1
-	LD	BC,-1000
-	CALL	PRTDEC1
-	LD	BC,-100
-	CALL	PRTDEC1
-	LD	C,-10
-	CALL	PRTDEC1
-	LD	E,0
-	LD	C,-1
-PRTDEC1:
-	LD	A,'0' - 1
-PRTDEC2:
-	INC	A
-	ADD	HL,BC
-	JR	C,PRTDEC2
-	SBC	HL,BC
-	CP	E
-	RET	Z
-	LD	E,0
-	CALL	PRTCHR
-	RET
-;
 ; Start a new line
 ;
 CRLF2:
@@ -617,118 +570,54 @@ ERR2:	; without the string
 ; Subroutine to print decimal numbers
 ;===============================================================================
 ;
-; Combined routine for conversion of different sized binary numbers into
-; directly printable ASCII(Z)-string
-; Input value in registers, number size and -related to that- registers to fill
-; is selected by calling the correct entry:
+; Convert A (B2D8), HL (B2D16) or DE:HL (B2D32) to a null terminated
+; decimal string with no leading zeroes in B2DBUF.
+; On exit HL points to the first digit, C = number of digits.
+; Changes: AF,BC,DE,HL
 ;
-;  entry  inputregister(s)  decimal value 0 to:
-;   B2D8             A                    255  (3 digits)
-;   B2D16           HL                  65535   5   "
-;   B2D24         E:HL               16777215   8   "
-;   B2D32        DE:HL             4294967295  10   "
-;   B2D48     BC:DE:HL        281474976710655  15   "
-;   B2D64  IX:BC:DE:HL   18446744073709551615  20   "
-;
-; The resulting string is placed into a small buffer attached to this routine,
-; this buffer needs no initialization and can be modified as desired.
-; The number is aligned to the right, and leading 0's are replaced with spaces.
-; On exit HL points to the first digit, (B)C = number of decimals
-; This way any re-alignment / postprocessing is made easy.
-; Changes: AF,BC,DE,HL,IX
-;
-; by Alwin Henseler
-; https://msx.org/forum/topic/who-who/dutch-hardware-guy-pops-back-sort
-;
-; Found at:
-; https://www.msx.org/forum/development/msx-development/32-bit-long-ascii
-;
-; Tweaked to assemble using TASM 3.2 by MartinR 23June2024
-;
-B2D8:	LD	H,0
-	LD	L,A
-B2D16:	LD	E,0
-B2D24:	LD	D,0
-B2D32:	LD	BC,0
-B2D48:	LD	IX,0			; zero all non-used bits
-B2D64:	LD	(B2DINV),HL
-	LD	(B2DINV+2),DE
-	LD	(B2DINV+4),BC
-	LD	(B2DINV+6),IX		; place full 64-bit input value in buffer
-	LD	HL,B2DBUF
-	LD	DE,B2DBUF+1
-	LD	(HL),' '
-B2DFILC	.EQU $-1			; address of fill-character
-	LD	BC,18
-	LDIR				; fill 1st 19 bytes of buffer with spaces
-	LD	(B2DEND-1),BC		; set BCD value to "0" & place terminating 0
-	LD	E,1			; no. of bytes in BCD value
-	LD	HL,B2DINV+8		; (address MSB input)+1
-	LD	BC,00909H
-	XOR	A
-B2DSKP0:DEC	B
-	JR	Z,B2DSIZ		; all 0: continue with postprocessing
-	DEC	HL
-	OR	(HL)			; find first byte <>0
-	JR	Z,B2DSKP0
-B2DFND1:DEC	C
-	RLA
-	JR	NC,B2DFND1		; determine no. of most significant 1-bit
-	RRA
-	LD	D,A			; byte from binary input value
-B2DLUS2:PUSH	HL
-	PUSH	BC
-B2DLUS1:LD	HL,B2DEND-1		; address LSB of BCD value
-	LD	B,E			; current length of BCD value in bytes
-	RL	D			; highest bit from input value -> carry
-B2DLUS0:LD	A,(HL)
-	ADC	A,A
-	DAA
-	LD	(HL),A			; double 1 BCD byte from intermediate result
-	DEC	HL
-	DJNZ	B2DLUS0			; and go on to double entire BCD value (+carry!)
-	JR	NC,B2DNXT
-	INC	E			; carry at MSB -> BCD value grew 1 byte larger
-	LD	(HL),1			; initialize new MSB of BCD value
-B2DNXT:	DEC	C
-	JR	NZ,B2DLUS1		; repeat for remaining bits from 1 input byte
-	POP	BC			; no. of remaining bytes in input value
-	LD	C,8			; reset bit-counter
-	POP	HL			; pointer to byte from input value
-	DEC	HL
-	LD	D,(HL)			; get next group of 8 bits
-	DJNZ	B2DLUS2			; and repeat until last byte from input value
-B2DSIZ:	LD	HL,B2DEND		; address of terminating 0
-	LD	C,E			; size of BCD value in bytes
-	OR	A
-	SBC	HL,BC			; calculate address of MSB BCD
-	LD	D,H
-	LD	E,L
-	SBC	HL,BC
-	EX	DE,HL			; HL=address BCD value, DE=start of decimal value
-	LD	B,C			; no. of bytes BCD
-	SLA	C			; no. of bytes decimal (possibly 1 too high)
-	LD	A,'0'
-	RLD				; shift bits 4-7 of (HL) into bit 0-3 of A
-	CP	'0'			; (HL) was > 9h?
-	JR	NZ,B2DEXPH		; if yes, start with recording high digit
-	DEC	C			; correct number of decimals
-	INC	DE			; correct start address
-	JR	B2DEXPL			; continue with converting low digit
-B2DEXP:	RLD				; shift high digit (HL) into low digit of A
-B2DEXPH:LD	(DE),A			; record resulting ASCII-code
-	INC	DE
-B2DEXPL:RLD
-	LD	(DE),A
-	INC	DE
-	INC	HL			; next BCD-byte
-	DJNZ	B2DEXP			; and go on to convert each BCD-byte into 2 ASCII
-	SBC	HL,BC			; return with HL pointing to 1st decimal
+B2D8:	LD	L,A			; HL := A
+	LD	H,0
+B2D16:	LD	DE,0			; DE:HL := HL
+B2D32:	CALL	B2D1			; convert, HL := end of digits
+	LD	(HL),0			; terminate string
+	LD	HL,B2DBUF		; return start of string
 	RET
-
-B2DINV:	.FILL	8			; space for 64-bit input value (LSB first)
-B2DBUF:	.FILL	20			; space for 20 decimal digits
-B2DEND:	.DB	000H			; space for terminating character
+;
+; Divide DE:HL by 10 and store the remainder as the last digit, after
+; first calling itself to store the quotient if it is not zero.  Uses
+; up to 4 bytes of stack per digit (40 bytes for 10 digits).
+; On exit HL = next buffer position, C = number of digits stored.
+;
+B2D1:	; DE:HL := DE:HL / 10, A := remainder
+	LD	B,32			; 32 bits
+	XOR	A			; remainder := 0
+B2D2:	ADD	HL,HL			; shift DE:HL left
+	RL	E			; ...
+	RL	D			; ... high bit into carry
+	RLA				; ... and into remainder
+	CP	10			; remainder >= 10?
+	JR	C,B2D3			; if not, quotient bit is 0
+	SUB	10			; else subtract 10
+	INC	L			; ... and set quotient bit
+B2D3:	DJNZ	B2D2			; loop for all bits
+	PUSH	AF			; save this digit
+	LD	A,H			; quotient zero?
+	OR	L
+	OR	D
+	OR	E
+	JR	Z,B2D4			; if so, this is the first digit
+	CALL	B2D1			; else store higher digits first
+	JR	B2D5			; HL := next buffer position
+B2D4:	LD	HL,B2DBUF		; first digit goes at start of buffer
+	LD	C,0			; digit count := 0
+B2D5:	POP	AF			; recover digit
+	ADD	A,'0'			; make it ASCII
+	LD	(HL),A			; store it
+	INC	HL			; bump buffer position
+	INC	C			; count it
+	RET
+;
+B2DBUF:	.FILL	11			; 10 decimal digits + terminating null
 
 ;*******************************************************************************
 
@@ -791,8 +680,8 @@ LOOPDIV1:
 ; Messages Section
 ;===============================================================================
 
-MSGBAN	.DB	"TIMER v1.4, 25-Sep-2025",CR,LF
-	.DB	"Copyright (C) 2019, Wayne Warthen, GNU GPL v3",CR,LF
+MSGBAN	.DB	"TIMER v1.5, 16-Dec-2026",CR,LF
+	.DB	"Copyright (C) 2026, Wayne Warthen, GNU GPL v3",CR,LF
 	.DB	"Updated by MartinR 2024 & 2025",CR,LF,0
 MSGUSE	.DB	"Usage: TIMER [/C] [Z] [/?]",CR,LF
 	.DB	"  ex. TIMER           Display current timer value",CR,LF

@@ -118,10 +118,10 @@ VDU_INIT:
 
 	PRTS(" MODE=$")			; OUTPUT DISPLAY FORMAT
 	LD	A,DROWS
-	CALL	PRTDECB
+	CALL	PRTDEC8
 	PRTS("X$")
 	LD	A,DLINES
-	CALL	PRTDECB
+	CALL	PRTDEC8
 
 	CALL	VDU_PROBE		; CHECK FOR HW EXISTENCE
 	JR	Z,VDU_INIT1		; CONTINUE IF HW PRESENT
@@ -734,7 +734,7 @@ VDU_INIT6845:
 ;
 #ENDIF
 ;
-VDU_STR_TAG	.TEXT	"VDU$"
+VDU_STR_TAG	.DB	"VDU",0
 ;
 ;==================================================================================================
 ;   VDU DRIVER - DEVICE DATA BLOCK

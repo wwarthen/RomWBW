@@ -3366,6 +3366,34 @@ driver which bypasses the overhead of the normal function invocation
 lookup.  See [FastPath Function Invocation] for how to make these calls
 and the constraints that apply.
 
+#### SYSGET Subfunction 0x03 -- Get Character Unit Tag (CIOTAG)
+
+| **Entry Parameters**                   | **Returned Values**                    |
+|----------------------------------------|----------------------------------------|
+| B: 0xF8                                | A: Status                              |
+| C: 0x03                                |                                        |
+| E: Unit                                |                                        |
+| HL: Buffer Address                     |                                        |
+
+This function copies the device name of the specified Character Unit
+(E) into the caller's buffer at Buffer Address (HL).  The device name
+is the driver tag, which is the device type name the driver uses for
+its devices, such as "UART", "ASCI", or "SIO", followed by the Device
+Number returned by [Function 0x06 -- Character I/O Device (CIODEVICE)].
+It is the device name displayed by RomWBW (e.g., "UART0").
+
+A Unit (E) value of 0x80 refers to the current console unit.
+
+The device name is the driver tag followed by the Device Number in
+decimal with no leading zeroes.  If the driver has not yet assigned a
+Device Number to the unit, the name is the driver tag alone.  The name
+is copied with a null (0) terminator.  Driver tags are at most 12
+characters, so the name is at most 15 characters and the buffer must
+be at least 16 bytes.  All 16 bytes of the buffer are written; the
+bytes after the terminator are undefined.  The buffer is in the bank
+that was active when the function was invoked.  The returned Status
+(A) is a standard HBIOS result code.
+
 #### SYSGET Subfunction 0x10 -- Get Disk Device Unit Count (DIOCNT)
 
 | **Entry Parameters**                   | **Returned Values**                    |
@@ -3405,22 +3433,26 @@ lookup.
 | **Entry Parameters**                   | **Returned Values**                    |
 |----------------------------------------|----------------------------------------|
 | B: 0xF8                                | A: Status                              |
-| C: 0x13                                | B: Tag Length                          |
+| C: 0x13                                |                                        |
 | E: Unit                                |                                        |
 | HL: Buffer Address                     |                                        |
 
-This function copies the driver tag of the specified Disk Unit (E)
-into the caller's buffer at Buffer Address (HL).  The driver tag is
-the device type name the driver uses for its devices, such as "IDE",
-"SD", or "RF".  Combined with the Device Number returned by
-[Function 0x17 -- Disk Device (DIODEVICE)], it forms the device name
-displayed by RomWBW (e.g., "IDE0").
+This function copies the device name of the specified Disk Unit (E)
+into the caller's buffer at Buffer Address (HL).  The device name is
+the driver tag, which is the device type name the driver uses for its
+devices, such as "IDE", "SD", or "RF", followed by the Device Number
+returned by [Function 0x17 -- Disk Device (DIODEVICE)].  It is the
+device name displayed by RomWBW (e.g., "IDE0").
 
-The tag is copied with a '$' terminator.  The returned Tag Length (B)
-is the number of characters in the tag, not including the terminator.
-Driver tags are at most 15 characters, so the buffer must be at least
-16 bytes.  The buffer is in the bank that was active when the function
-was invoked.  The returned Status (A) is a standard HBIOS result code.
+The device name is the driver tag followed by the Device Number in
+decimal with no leading zeroes.  If the driver has not yet assigned a
+Device Number to the unit, the name is the driver tag alone.  The name
+is copied with a null (0) terminator.  Driver tags are at most 12
+characters, so the name is at most 15 characters and the buffer must
+be at least 16 bytes.  All 16 bytes of the buffer are written; the
+bytes after the terminator are undefined.  The buffer is in the bank
+that was active when the function was invoked.  The returned Status
+(A) is a standard HBIOS result code.
 
 Subfunction 0x12 is not used for this function.  It is reserved for
 backward compatibility with an earlier version of
@@ -3470,6 +3502,32 @@ the caller can use interbank calls directly to the function in the
 driver which bypasses the overhead of the normal function invocation
 lookup.
 
+#### SYSGET Subfunction 0x43 -- Get Video Unit Tag (VDATAG)
+
+| **Entry Parameters**                   | **Returned Values**                    |
+|----------------------------------------|----------------------------------------|
+| B: 0xF8                                | A: Status                              |
+| C: 0x43                                |                                        |
+| E: Unit                                |                                        |
+| HL: Buffer Address                     |                                        |
+
+This function copies the device name of the specified Video Unit (E)
+into the caller's buffer at Buffer Address (HL).  The device name is
+the driver tag, which is the device type name the driver uses for its
+devices, such as "VGA", "CVDU", or "TMS", followed by the Device Number
+returned by [Function 0x43 -- Video Device (VDADEV)].  It is the
+device name displayed by RomWBW (e.g., "VGA0").
+
+The device name is the driver tag followed by the Device Number in
+decimal with no leading zeroes.  If the driver has not yet assigned a
+Device Number to the unit, the name is the driver tag alone.  The name
+is copied with a null (0) terminator.  Driver tags are at most 12
+characters, so the name is at most 15 characters and the buffer must
+be at least 16 bytes.  All 16 bytes of the buffer are written; the
+bytes after the terminator are undefined.  The buffer is in the bank
+that was active when the function was invoked.  The returned Status
+(A) is a standard HBIOS result code.
+
 #### SYSGET Subfunction 0x50 -- Get Sound Device Unit Count (SNDCNT)
 
 | **Entry Parameters**                   | **Returned Values**                    |
@@ -3504,6 +3562,32 @@ the caller can use interbank calls directly to the function in the
 driver which bypasses the overhead of the normal function invocation
 lookup.
 
+#### SYSGET Subfunction 0x53 -- Get Sound Unit Tag (SNDTAG)
+
+| **Entry Parameters**                   | **Returned Values**                    |
+|----------------------------------------|----------------------------------------|
+| B: 0xF8                                | A: Status                              |
+| C: 0x53                                |                                        |
+| E: Unit                                |                                        |
+| HL: Buffer Address                     |                                        |
+
+This function copies the device name of the specified Sound Unit (E)
+into the caller's buffer at Buffer Address (HL).  The device name is
+the driver tag, which is the device type name the driver uses for its
+devices, such as "AY", "SN", or "SPK", followed by the Device Number
+returned by [Function 0x57 -- Sound Device (SNDDEVICE)].  It is the
+device name displayed by RomWBW (e.g., "AY0").
+
+The device name is the driver tag followed by the Device Number in
+decimal with no leading zeroes.  If the driver has not yet assigned a
+Device Number to the unit, the name is the driver tag alone.  The name
+is copied with a null (0) terminator.  Driver tags are at most 12
+characters, so the name is at most 15 characters and the buffer must
+be at least 16 bytes.  All 16 bytes of the buffer are written; the
+bytes after the terminator are undefined.  The buffer is in the bank
+that was active when the function was invoked.  The returned Status
+(A) is a standard HBIOS result code.
+
 #### SYSGET Subfunction 0x70 -- Get Keyboard Device Unit Count (KBDCNT)
 
 | **Entry Parameters**                   | **Returned Values**                    |
@@ -3537,6 +3621,32 @@ function and data address for a specific driver function.  After this,
 the caller can use interbank calls directly to the function in the
 driver which bypasses the overhead of the normal function invocation
 lookup.
+
+#### SYSGET Subfunction 0x73 -- Get Keyboard Unit Tag (KBDTAG)
+
+| **Entry Parameters**                   | **Returned Values**                    |
+|----------------------------------------|----------------------------------------|
+| B: 0xF8                                | A: Status                              |
+| C: 0x73                                |                                        |
+| E: Unit                                |                                        |
+| HL: Buffer Address                     |                                        |
+
+This function copies the device name of the specified Keyboard Unit
+(E) into the caller's buffer at Buffer Address (HL).  The device name
+is the driver tag, which is the device type name the driver uses for
+its devices, such as "PPK", "PSK", or "MKY", followed by the Device
+Number returned by [Function 0x73 -- Keyboard Device (KBDDEVICE)].  It
+is the device name displayed by RomWBW (e.g., "PPK0").
+
+The device name is the driver tag followed by the Device Number in
+decimal with no leading zeroes.  If the driver has not yet assigned a
+Device Number to the unit, the name is the driver tag alone.  The name
+is copied with a null (0) terminator.  Driver tags are at most 12
+characters, so the name is at most 15 characters and the buffer must
+be at least 16 bytes.  All 16 bytes of the buffer are written; the
+bytes after the terminator are undefined.  The buffer is in the bank
+that was active when the function was invoked.  The returned Status
+(A) is a standard HBIOS result code.
 
 #### SYSGET Subfunction 0xC0 -- Get Switches (SWITCH)
 
@@ -3813,9 +3923,11 @@ returned.  The returned Status (A) is a standard HBIOS result code.
 
 The function will attempt to set the CPU speed based on the Clock Mult 
 (L) value: 0=Half, 1=Full, 2=Double.  Memory Wait States (D) and I/O 
-Wait States (E) will be set if possible.  The value of Memory Wait 
-States (D) is the actual number of wait states, not the number of wait 
-states added.
+Wait States (E) will be set if possible.  The Wait States values
+represent the total wait states including any wait states added
+implicitly by the CPU.  For example, on a Z180, there is 1 I/O wait
+state added implicitly by the CPU and you can add up to 3 more.  The
+valid value of I/O Wait States in this case is 1-4.
 
 Some peripherals are dependent on the CPU speed.  For example, the Z180
 ASCI baud rate and system timer are derived from the CPU speed.  The

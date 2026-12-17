@@ -115,7 +115,7 @@ CVDU_INIT:
 CVDU_INIT1:
 	PRTS(" VDURAM=$")
 	CALL 	CVDU_CRTINIT		; SETUP THE CVDU CHIP REGISTERS
-	CALL	PRTDEC
+	CALL	PRTDEC16
 	PRTS("KB$")
 	CALL	CVDU_LOADFONT		; LOAD FONT DATA FROM ROM TO CVDU STRORAGE
 	; *** DIAGNOSE FONT LOAD ERROR HERE!!! ***
@@ -980,7 +980,7 @@ CVDU_INIT8563:
 	.DB	$00		; 36: refresh rate
 #ENDIF
 ;
-CVDU_STR_TAG	.TEXT	"CVDU$"
+CVDU_STR_TAG	.DB	"CVDU",0
 ;
 ;==================================================================================================
 ;   CVDU DRIVER - DEVICE DATA BLOCK

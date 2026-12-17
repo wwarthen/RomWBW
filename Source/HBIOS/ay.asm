@@ -177,7 +177,7 @@ AY_DDB:
 	.DB	ERR_NONE		; DEVICE STATUS (HBIOS STATUS)
 	.DW	AY_STR_TAG		; DRIVER TAG STRING PTR
 ;
-AY_STR_TAG	.TEXT	"AY$"
+AY_STR_TAG	.DB	"AY",0
 ;
 ;======================================================================
 ;

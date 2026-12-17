@@ -365,30 +365,26 @@ dmprt$msg1	db	13,10,'  ',0
 dmprt$msg2	db	':=',0
 
 ;
-; Print the device tag and device number (e.g. HDSK0) of HBIOS disk
-; unit A.  The tag is "???" if HBIOS does not support DIOTAG.  This is
-; the same as PDEV in the RomWBW CBIOS.  Uses AF,BC,DE,HL.
+; Print the device name, tag and device number (e.g. HDSK0), of HBIOS
+; disk unit A.  HBIOS DIOTAG returns the complete name as a null
+; terminated string.  The name is "???" if HBIOS does not support
+; DIOTAG.  This is the same as PDEV in the RomWBW CBIOS.  Uses
+; AF,BC,DE,HL.
 ;
 pdev:	ld	e,a			; E := unit
-	push	de			; save unit
-	ld	bc,BC_SYSGET_DIOTAG	; hbios func: get disk unit tag
-	ld	hl,tagbuf		; buffer for tag
+	ld	bc,BC_SYSGET_DIOTAG	; hbios func: get disk device name
+	ld	hl,tagbuf		; buffer for name
 	rst	08			; A := status
-	ld	hl,tagbuf		; tag string
+	ld	hl,tagbuf		; name string
 	or	a			; success?
 	jr	z,pdev1			; use it if so
 	ld	hl,devunk		; else unknown
-pdev1:	ld	a,(hl)			; get tag character
-	cp	'$'			; end of tag?
-	jr	z,pdev2			; done if so
+pdev1:	ld	a,(hl)			; get name character
+	or	a			; end of name (null)?
+	ret	z			; done if so
 	call	cout			; print it
 	inc	hl			; next char
 	jr	pdev1			; ... and loop
-pdev2:	pop	bc			; C := unit
-	ld	b,BF_DIODEVICE		; hbios func: device info
-	rst	08			; E := device number
-	ld	a,e			; print it and return
-	; fall thru
 
 ;
 ; Print A in decimal, no leading zeroes.  Uses AF,BC,DE,HL.
@@ -411,7 +407,7 @@ pdec2:	add	hl,bc			; subtract 10
 	add	a,c			; A := ascii digit
 	jp	cout			; print it and return
 
-devunk	db	'???$'			; tag if hbios has no diotag
+devunk	db	'???',0			; name if hbios has no diotag
 
 ; RomWBW CBIOS page zero stamp starts at $40
 ; $40-$41: Marker ('W', ~'W')

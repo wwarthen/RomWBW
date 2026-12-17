@@ -434,7 +434,7 @@ RF_CHKWP:
 ; STRING DATA
 ;=============================================================================
 ;
-RF_STR_TAG	.TEXT	"RF$"
+RF_STR_TAG	.DB	"RF",0
 RF_STR_ON	.TEXT	"ON$"
 RF_STR_OFF	.TEXT	"OFF$"
 ;

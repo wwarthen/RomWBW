@@ -1,831 +1,1109 @@
-;==============================================================================
-; DEVICE LIST - HBIOS Device Listing
-; Version  December-2025
-;==============================================================================
+;===============================================================================
+; DEVLIST - Display table of registered HBIOS devices
 ;
-; This was extracted from HBIOS and converted into a ROM Application
+;===============================================================================
 ;
-; This is a program CALLED from RomLoader, and is specific to RomWBW
-;------------------------------------------------------------------------------
+; This application is built in two forms:
+;  - A ROM-based callable routine invoked by HBIOS (define HBIOS)
+;  - A standalone CP/M application (define CPM)
+;
+; UNA is not supported
+;_______________________________________________________________________________
 ;
 ; Change Log:
 ;   2025-06-30 [MAP] Initial Release copied from HBIOS.ASM
 ;   2025-08-09 [WBW] Add support for ESPSD driver
 ;   2025-12-10 [WBW] Add support for SCSI driver
 ;   2026-12-11 [WBW] Disk device names come from the HBIOS driver tags
+;   2026-12-13 [WBW] All device names come from the HBIOS driver tags
 ;______________________________________________________________________________
 ;
+; To Do:
 ;
-BDOS		.EQU	$0005		; BDOS invocation vector
+;===============================================================================
+
+;===============================================================================
+; Definitions
+;===============================================================================
+
+stksiz	.equ	$80		; Working stack size (prtdec32 recursion)
+
+restart	.equ	$0000		; CP/M restart vector
+bdos	.equ	$0005		; BDOS invocation vector
+bnksel	.equ	$FFF3		; HBIOS bank select vector
+
+stamp	.equ	$40		; loc of RomWBW CBIOS/BPBIOS zero page stamp
+
+cr	.equ	13		; carriage return char
+lf	.equ	10		; line feed char
+
+col_unit	.equ	0
+col_device	.equ	12
+col_type	.equ	24
+col_config	.equ	42
+
+;#define	DEBUG
+
+;===============================================================================
+; Code Section
+;===============================================================================
 ;
+; Configure code origin for standard CPM application or HBIOS
+; loadable module.
+
+cfgcnt	.equ	0
+
 #ifdef CPM
-;
-FALSE		.EQU	0
-TRUE		.EQU	~FALSE
-;
-#DEFINE	PRTS(S)	CALL PRTSTRD \ .TEXT S	; PRINT STRING S TO CONSOLE - PRTS("HELLO")
-;
-CPU_EZ80	.EQU	FALSE
-CPUFAM		.EQU	TRUE
-;
+	.echo "Building DevList as CP/M application\n"
+
+  #include "../../HBIOS/layout.inc"	; HBIOS ROM Layout
+  #include "../../HBIOS/hbios.inc"	; Standard HBIOS constants
+  
+cfgcnt	.set	cfgcnt + 1
+
+	.org	$100
 #endif
-;
-; Include Files
-;
-#IFDEF CPM
-#include "../../HBIOS/layout.inc"	; HBIOS ROM Layout
-#include "../../HBIOS/hbios.inc"	; Standard HBIOS constants
-#ELSE
-#include "std.asm"			; Standard HBIOS constants
-#ENDIF
-;
-;*****************************************************************************
-;
-; APPLICATION WILL WILL BE LOADED AT DEV_LOC.  THEREFORE, THE CODE
-; MUST "ORG" AT THIS ADDRESS.  TO CHANGE THE LOAD LOCATION OF THIS
-; CODE, YOU CAN UPDATE DEV_LOC IN LAYOUT.INC
-;
-#IFDEF CPM
-	.ORG	$100
-#ELSE
-	.ORG	DEV_LOC
-#ENDIF
-;
-;*****************************************************************************
-; INIT CODE
-;*****************************************************************************
-;
-;
-;*****************************************************************************
-; Main Code starts here
-;*****************************************************************************
-;
-#IFDEF CPM
-	; IF RUNNING IN OS CONTEXT, WE NEED A PRIVATE STACK
-	LD	(STKSAV),SP		; SAVE CCP STACK
-	LD	SP,STACK		; SWITCH TO LOCAL STACK
-	CALL	PRTSUM			; DO THE WORK
-	LD	SP,(STKSAV)		; RESTORE CCP STACK
-	RET				; RETURN TO CCP
-#ENDIF
-;
-PRTSUM:
-	CALL	NEWLINE2		; SKIP A LINE
-	LD	DE,PS_STRHDR		; POINT TO HEADER
-	CALL	WRITESTR		; PRINT IT
-;
-	LD	C,BF_SYSGET_CIOCNT	; CHARACTER DEVICES
-	LD	HL,PS_SERIAL
-	CALL	PRT_ALLD
-;
-	LD	C,BF_SYSGET_DIOCNT	; DISK DRIVES
-	LD	HL,PS_DISK
-	CALL	PRT_ALLD
-;
-	LD	C,BF_SYSGET_VDACNT	; VIDEO DEVICES
-	LD	HL,PS_VIDEO
-	CALL	PRT_ALLD
-;
-	LD	C,BF_SYSGET_KBDCNT	; KEYBOARD DEVICES
-	LD	HL,PS_KBD
-	CALL	PRT_ALLD
-;
-	LD	C,BF_SYSGET_SNDCNT	; SOUND DEVICES
-	LD	HL,PS_SOUND
-	CALL	PRT_ALLD
-	RET
-;
-;*****************************************************************************
-; Supporting Code Starts Here
-;*****************************************************************************
-;
-PRT_ALLD:
-	LD	B,BF_SYSGET		; FUNC: SYSTEM INFO GET
-	RST	08			; E := UNIT COUNT
-	LD	B,E			; MOVE TO B FOR LOOP COUNT
-	LD	A,E			; MOVE TO ACCUM
-	OR	A			; SET FLAGS
-	RET	Z			; IF NONE, JUST RETURN
-	LD	C,0			; C WILL BE UNIT INDEX
-PRT_ALLD1:
-	PUSH	BC			; SAVE LOOP CONTROL
-	PUSH	DE
-	PUSH	HL
-	CALL	JPHL			; CALL THE ROUTINE PASSED IN HL
-	POP	HL
-	POP	DE
-	POP	BC			; RESTORE LOOP CONTROL
-	INC	C			; BUMP UNIT INDEX
-	DJNZ	PRT_ALLD1		; LOOP THRU ALL DEVICES
-	RET
-;
-; PRINT ONE LINE DISK UNIT/DEVICE INFO, DISK UNIT INDEX IN C
-;
-PS_DISK:
-	PUSH	BC			; SAVE UNIT INDEX FOR LATER
-;
-	; UNIT COLUMN
-	PRTS("Disk $")
-	LD	A,C			; MOVE UNIT NUM TO A
-	CALL	PRTDECB			; PRINT IT
-	CP	10			; CHECK FOR MULTIPLE DIGITS
-	CALL	C,PC_SPACE		; EXTRA SPACE IF NEEDED
-	PRTS("     $")			; PAD TO NEXT COLUMN
-;
-	; DEVICE COLUMN
-	PUSH	BC			; SAVE UNIT NUM FOR TAG LOOKUP
-	LD	B,BF_DIODEVICE		; FUNC=GET DEVICE INFO, UNIT NUM STILL IN C
-	RST	08			; DE:=DEVTYP/NUM, C:=DISK ATTRIBUTES
-	POP	HL			; L := UNIT NUM
-	PUSH	BC			; SAVE ATTRIBUTES
-	LD	C,L			; C := UNIT NUM
-	CALL	PS_PRTDDEV		; PRINT DISK DEVICE NMEMONIC
-	POP	DE			; RECOVER ATTRIBUTES TO DE
-	PUSH	DE			; SAVE ATTRIBUTES AGAIN
-	CALL	PS_PRTDT		; PRINT DISK TYPE
-	POP	DE			; RESTORE ATTRIBUTES
-	POP	BC			; RESTORE UNIT NUM
-	CALL	PS_PRTDC		; PRINT DISK CAPACITY
-;
-	CALL	NEWLINE
-	RET
-;
-; PRINT DISK TYPE (DISK ATTRIBUTE IN E)
-;
-PS_PRTDT:
-	LD	A,E			; ATTRIBUTES TO A
-	BIT	7,A			; FLOPPY BIT SET?
-	LD	HL,PS_DTFLOP		; ASSUME FLOPPY
-	JP	NZ,PS_PRT18		; IF FLOPPY, JUMP AHEAD
-	LD	C,E			; ATTRIBUTES TO C
-	LD	DE,PS_DTHARD		; ATTR INDEX 0 IS HARD
-	LD	A,00001111B		; MASK TO LOW 4 BITS
-	CALL	PRTIDXMSK		; INDEXED PRINT
-	CALL	PS_PAD18		; PAD TO 18 SPACES
-	RET
-;
-; PRINT DISK CAPACITY (UNIT IN C, ATTRIBUTE IN E)
-;
-PS_PRTDC:
-;
-	LD	A,E			; ATTRIBUTE TO ACCUM
-	BIT	7,A			; TEST FOR FLOPPY
-	JR	NZ,PS_PRTDC2		; HANDLE FLOPPY
-	AND	$0F			; ISOLATE TYPE BITS
-	CP	4			; ROM DISK?
-	JR	Z,PS_PRTDC1		; PRINT CAPACITY IN KB
-	CP	5			; RAM DISK?
-	JR	Z,PS_PRTDC1		; PRINT CAPACITY IN KB
-	CP	7			; FLASH DISK?
-	JR	Z,PS_PRTDC1		; PRINT CAPACITY IN KB
-	CP	13			; EEPROM?
-	JR	Z,PS_PRTDC1		; PRINT CAPACITY IN KB
-;
-	; PRINT HARD DISK STORAGE SIZE IN MB
-	LD	B,BF_DIOCAP		; HBIOS FUNC: GET CAPACTIY
-	RST	08			; DE:HL := BLOCKS
-	JP	NZ,PS_PRTNUL		; MEDIA PROBLEM
-	RES	7,D			; CLEAR LBA BIT
-	LD	B,11			; 11 BIT SHIFT TO CONVERT BLOCKS --> MB
-	CALL	SRL32			; RIGHT SHIFT
-	CALL	PRTDEC32		; PRINT DWORD IN DECIMAL
-	PRTS("MB$")			; PRINT SUFFIX
-	CALL	PC_COMMA
-	PRTS("LBA$")			; FOR NOW, WE ASSUME HARD DISK DOES LBA
-	RET				; DONE
-;
-PS_PRTDC1:
-	; PRINT ROM/RAM DISK CAPACITY IN KB
-	LD	B,BF_DIOCAP		; HBIOS FUNC: GET CAPACTIY
-	RST	08			; DE:HL := BLOCKS
-	JP	NZ,PS_PRTNUL		; MEDIA PROBLEM
-	RES	7,D			; CLEAR LBA BIT
-	LD	B,1			; 11 BIT SHIFT TO CONVERT BLOCKS --> MB
-	CALL	SRL32			; RIGHT SHIFT
-	CALL	PRTDEC32		; PRINT DWORD IN DECIMAL
-	PRTS("KB$")			; PRINT SUFFIX
-	CALL	PC_COMMA
-	PRTS("LBA$")			; FOR NOW, WE ASSUME HARD DISK DOES LBA
-	RET				; DONE
-;
-PS_PRTDC2:
-	LD	C,E			; ATTRIBUTE TO C FOR SAFE KEEPING
-;
-	LD	A,%00011000		; DISPLAY FORM FACTOR
-	LD	DE,PS_FLP_FSTR		; WHICH IS DEFINED IN
-	CALL	PRTIDXMSK		; BITS 5 AND 6.
-;
-	LD	A,%00000100		; DISPLAY SIDES
-	LD	DE,PS_FLP_SSTR		; WHICH IS DEFINED
-	CALL	PRTIDXMSK		; IN BIT 4
-;
-	LD	A,%00000011		; DISPLAY DENSITY
-	LD	DE,PS_FLP_DSTR		; WHICH IS DEFINED IN
-	CALL	PRTIDXMSK		; BITS 2 AND 3.
-;
-	CALL	PC_COMMA
-	PRTS("CHS$")			; FOR NOW, WE ASSUME HARD DISK DOES LBA
-;
-	RET				; DONE
-;
-; PRINT ONE LINE SERIAL UNIT/DEVICE INFO, SERIAL UNIT INDEX IN C
-;
-PS_SERIAL:
-	PUSH	BC			; SAVE UNIT INDEX FOR LATER
-;
-	; UNIT COLUMN
-	PRTS("Char $")
-	LD	A,C			; MOVE UNIT NUM TO A
-	CALL	PRTDECB			; PRINT IT, ASSUME SINGLE DIGIT
-	PRTS("      $")			; PAD TO NEXT COLUMN
-;
-	; DEVICE COLUMN
-	LD	B,BF_CIODEVICE		; FUNC=GET DEVICE INFO, UNIT NUM STILL IN C
-	RST	08			; DE:=DEVTYP/NUM, C:=DEVICE ATTRIBUTES
-	PUSH	BC			; SAVE ATTRIBUTES
-	LD	HL,PS_SDUART		; POINT TO SERIAL DEVICE TYPE NAME TABLE
-	CALL	PS_PRTDEV		; PRINT SERIAL DEVICE NMEMONIC PADDED TO FIELD WIDTH
-	POP	BC			; RECOVER ATTRIBUTES
-	PUSH	BC			; SAVE ATTRIBUTES AGAIN
-	CALL	PS_PRTST		; PRINT SERIAL TYPE
-	POP	BC			; RESTORE ATTRIBUTES
-	POP	DE			; RESTORE UNIT NUM TO E
-	CALL	PS_PRTSC		; PRINT SERIAL CONFIG
-;
-	CALL	NEWLINE
-	RET
-;
-; PRINT CHARACTER TYPE (SERIAL ATTRIBUTE IN C)
-;
-; THE TWO HIGH BITS OF THE ATTRIBUTE ARE THE PORT TYPE:
-;   00=RS-232, 01=PARALLEL, 10=TERMINAL, 11=TERMINAL EMULATION
-;
-PS_PRTST:
-	LD	A,C			; ATTRIBUTE TO A
-	AND	%11000000		; ISOLATE PORT TYPE
-	LD	HL,PS_STRS232		; 00 = RS-232
-	JP	Z,PS_PRT18
-	LD	HL,PS_STPPT		; 01 = PARALLEL
-	CP	%01000000
-	JP	Z,PS_PRT18
-	LD	HL,PS_STTERM		; 10/11 = TERMINAL
-	JP	PS_PRT18
-;
-; PRINT SERIAL CONFIG (UNIT IN E, ATTRIBUTE IN C)
-;
-PS_PRTSC:
-	LD	A,C			; ATTRIBUTE TO A
-	AND	%11000000		; ISOLATE PORT TYPE
-	CP	%01000000		; 01 = PARALLEL
-	JP	Z,PS_PRTNUL		; NO CONFIG DEFINED
-	CP	%10000000		; 10 = TERMINAL
-	JP	Z,PS_PRTNUL		; NO CONFIG DEFINED
-	CP	%11000000		; 11 = TERMINAL EMULATION
-	JP	Z,PS_PRTSC1		; PRINT VIDEO/KEYBOARD UNITS
-;
-	; PRINT RS-232 CONFIG
-	LD	B,BF_CIOQUERY		; HBIOS FUNC: GET CIO CONFIG
-	LD	C,E			; SET SERIAL UNIT NUM
-	RST	08			; DE := LINE CONFIG
-	LD	A,D			; TEST FOR $FF
-	AND	E
-	INC	A			; SET Z IF DE == $FF
-	JP	Z,PS_PRTNUL		; $FF == NO CONFIG DEFINED
-;
-PS_PRTSC0:
-	; PRINT BAUD RATE
-	PUSH	DE			; PRESERVE DE
-	LD	A,D
-	AND	$1F			; ISOLATE ENCODED BAUD RATE
-	LD	L,A			; PUT IN L
-	LD	H,0			; H IS ALWAYS ZERO
-	LD	DE,75			; BAUD RATE DECODE CONSTANT
-	CALL	DECODE			; DE:HL := BAUD RATE
-	LD	BC,HB_BCDTMP		; POINT TO TEMP BCD BUF
-	CALL	BIN2BCD			; CONVERT TO BCD
-	CALL	PRTBCD			; AND PRINT IN DECIMAL
-	POP	DE			; RESTORE DE
-;
-	; PRINT DATA BITS
-	PUSH	DE			; PRESERVE DE
-	CALL	PC_COMMA		; FORMATTING
-	LD	A,E			; GET CONFIG BYTE
-	AND	$03			; ISOLATE DATA BITS VALUE
-	ADD	A,'5'			; CONVERT TO CHARACTER
-	CALL	COUT			; AND PRINT
-	POP	DE			; RESTORE DE
-;
-	; PRINT PARITY
-	PUSH	DE			; PRESERVE DE
-	CALL	PC_COMMA		; FORMATTING
-	LD	A,E			; GET CONFIG BYTE
-	RRCA				; SHIFT RELEVANT BITS
-	RRCA				; ...
-	RRCA				; ...
-	AND	$07			; AND ISOLATE DATA BITS VALUE
-	LD	HL,PS_STPARMAP		; CHARACTER LOOKUP TABLE
-	CALL	ADDHLA			; APPLY OFFSET
-	LD	A,(HL)			; GET CHARACTER
-	CALL	COUT			; AND PRINT
-	POP	DE			; RESTORE DE
-;
-	; PRINT STOP BITS
-	CALL	PC_COMMA		; FORMATTING
-	LD	A,E			; GET CONFIG BYTE
-	RRCA				; SHIFT RELEVANT BITS
-	RRCA				; ...
-	AND	$01			; AND ISOLATE DATA BITS VALUE
-	ADD	A,'1'			; MAKE IT A CHARACTER
-	CALL	COUT			; AND PRINT
-;
-	RET
-;
-PS_PRTSC1:
-	; PRINT TERMINAL EMULATION CONFIG
-	LD	B,BF_CIOQUERY		; HBIOS FUNC: GET CIO CONFIG
-	LD	C,E			; SET SERIAL UNIT NUM
-	RST	08			; D:=VIDEO UNIT, E:=KEYBOARD UNIT
-	PUSH	DE			; SAVE UNITS
-	PRTS("Video $")			; FORMATTING
-	POP	DE			; RECOVER UNITS
-	PUSH	DE			; AND SAVE AGAIN
-	LD	A,D			; VIDEO UNIT NUM TO ACCUM
-	CALL	PS_PRTSC2		; PRINT IT
-	PRTS(" Keyboard $")		; FORMATTING
-	POP	DE			; RECOVER UNITS
-	LD	A,E			; KBD UNIT NUM TO ACCUM
-	; FALL THRU TO PS_PRTSC2
-;
-; PRINT UNIT NUMBER IN A, OR "--" IF UNASSIGNED ($FF)
-;
-PS_PRTSC2:
-	CP	$FF			; UNASSIGNED?
-	JP	Z,PS_PRTNUL		; IF SO, PRINT "--"
-	JP	PRTDECB			; ELSE PRINT UNIT NUM
-;
-; PRINT ONE LINE VIDEO UNIT/DEVICE INFO, VIDEO UNIT INDEX IN C
-;
-PS_VIDEO:
-	PUSH	BC			; SAVE UNIT INDEX FOR LATER
-;
-	; UNIT COLUMN
-	PRTS("Video $")
-	LD	A,C			; MOVE UNIT NUM TO A
-	CALL	PRTDECB			; PRINT IT, ASSUME SINGLE DIGIT
-	PRTS("     $")			; PAD TO NEXT COLUMN
-;
-	; DEVICE COLUMN
-	LD	B,BF_VDADEV		; FUNC=GET DEVICE INFO, UNIT NUM STILL IN C
-	RST	08			; DE:=DEVTYP/NUM, H:=DISK ATTRIBUTES
-	PUSH	BC			; SAVE ATTRIBUTES
-	LD	HL,PS_VDVDU		; POINT TO VIDEO DEVICE TYPE NAME TABLE
-	CALL	PS_PRTDEV		; PRINT VIDEO DEVICE NMEMONIC PADDED TO FIELD WIDTH
-	POP	DE			; RECOVER ATTRIBUTES
-	PUSH	DE			; SAVE ATTRIBUTES AGAIN
-	CALL	PS_PRTVT		; PRINT VIDEO TYPE
-	POP	DE			; RESTORE ATTRIBUTES
-	POP	BC			; RESTORE UNIT NUM
-	CALL	PS_PRTVC		; PRINT VIDEO CONFIG
-;
-	CALL	NEWLINE
-	RET
-;
-; PRINT VIDEO TYPE (VIDEO ATTRIBUTE IN E)
-;
-PS_PRTVT:
-	LD	HL,PS_VTCRT		; ASSUME CRT
-	JP	PS_PRT18		; PRINT
-;
-; PRINT VIDEO CONFIG (UNIT IN C, ATTRIBUTE IN E)
-;
-PS_PRTVC:
-	PRTS("Text$")
-	CALL	PC_COMMA
-	LD	B,BF_VDAQRY		; FUNC: QUERY FOR VDA CONFIG
-	RST	08			; D:=ROWS, E:=COLS
-	LD	A,E
-	CALL	PRTDECB
-	LD	A,'x'
-	CALL	COUT
-	LD	A,D
-	CALL	PRTDECB
-	RET
-;
-; PRINT ONE LINE KEYBOARD UNIT/DEVICE INFO, KEYBOARD UNIT INDEX IN C
-;
-PS_KBD:
-	PUSH	BC			; SAVE UNIT INDEX FOR LATER
-;
-	; UNIT COLUMN
-	PRTS("Keyboard $")
-	LD	A,C			; MOVE UNIT NUM TO A
-	CALL	PRTDECB			; PRINT IT, ASSUME SINGLE DIGIT
-	PRTS("  $")			; PAD TO NEXT COLUMN
-;
-	; DEVICE COLUMN
-	LD	B,BF_KBDDEVICE		; FUNC=GET DEVICE INFO, UNIT NUM STILL IN C
-	RST	08			; DE:=DEVTYP/NUM
-	LD	HL,PS_KDPSK		; POINT TO VIDEO DEVICE TYPE NAME TABLE
-	CALL	PS_PRTDEV		; PRINT DEVICE NMEMONIC PADDED TO FIELD WIDTH
-	CALL	PS_PRTKT		; PRINT KBD TYPE
-	CALL	PS_PRTKC		; PRINT KBD CONFIG
-;
-	CALL	NEWLINE
-	POP	BC			; RESTORE UNIT NUM
-	RET
-;
-; PRINT VIDEO TYPE (VIDEO ATTRIBUTE IN E)
-;
-PS_PRTKT:
-	LD	HL,PS_KTKBD		; ASSUME KEYBOARD
-	JP	PS_PRT18		; PRINT
-;
-; PRINT KEYBOARD CONFIG (UNIT IN C, ATTRIBUTE IN E)
-;
-PS_PRTKC:
-	RET
-;
-; PRINT SOUND CONFIG
-;
-PS_SOUND:
-	PUSH	BC
 
-	; UNIT COLUMN
-	PRTS("Sound $")
-	LD	A,C			; MOVE UNIT NUM TO A
-	CALL	PRTDECB			; PRINT IT
-	CP	10			; CHECK FOR MULTIPLE DIGITS
-	CALL	C,PC_SPACE		; EXTRA SPACE IF NEEDED
-	PRTS("    $")			; PAD TO NEXT COLUMN
+#ifdef HBIOS
+	.echo "Building DevList as HBIOS extension module\n"
 
-	; DEVICE COLUMN
+  #include "std.asm"			; Standard HBIOS constants
 
-	PUSH	BC
-	LD	E,C
-	XOR	A
-	LD	DE,PS_SDSND		; POINT TO DEVICE TYPE NAME TABLE
-	CALL	PRTIDXDEA		; PRINT  DEVICE NMEMONIC PADDED TO FIELD WIDTH
-	LD	A,C			; MOVE UNIT NUM TO A
-	CALL	PRTDECB			; PRINT IT
-	CALL	PC_COLON
-	LD	A,(PRTIDXCNT)
-	SUB	12-1			; SUBTRACT FIELD WIDTH (LESS THE COLON)
-	NEG				; MAKE IT A POSITIVE NUMBER
-	CALL	PS_PAD			; PAD AS NEEDED
-	POP	BC
+cfgcnt	.set	cfgcnt + 1
 
-	; DEVICE TYPE
+	.org	DEV_LOC
+#endif
+
+#if (cfgcnt != 1)
+	!!! Define exactly one of CPM or HBIOS
+#endif
+
 ;
-	LD	B,BF_SNDQUERY		; FUNC=GET DEVICE INFO, UNIT NUM STILL IN C
-	LD	E,BF_SNDQ_DEV
-	RST	08
-	PUSH	BC
-	LD	A,B
-	LD	DE,PS_SDSN76489
-	CALL	PRTIDXDEA
-	CALL	PS_PAD18
-	POP	BC
-;
-	; DEVICE CHARACTERISTICS
-;
-	LD	B,BF_SNDQUERY		; FUNC=GET DEVICE INFO, UNIT NUM STILL IN C
-	LD	E,BF_SNDQ_CHCNT
-	RST	08
-	LD	A,B
-	CALL	PRTDECB
-	LD	A,'+'
-	CALL	COUT
-	LD	A,C
-	CALL	PRTDECB
-	PRTS(" CHANNELS$")
-	CALL	NEWLINE
-;
-	POP	BC
-	RET
-;
-; PRINT DEVICE NMEMONIC, DEVTYP/NUM SPECIFIED IN DE
-;
-PS_PRTDEV:
-	EX	DE,HL
-	LD	A,H			; TYPE ID
-	CALL	PRTIDXDEA		; PRINT TYPE LABEL
-PS_PRTDEV1:	; ENTRY WITH TYPE LABEL PRINTED, PRTIDXCNT SET, UNIT NUMBER IN L (USED BY PS_PRTDEV)
-	LD	A,L			; UNIT NUMBER
-	CALL	PRTDECB			; PRINT NUM, ASSUME 1 CHAR
-	CALL	PC_COLON		; PRINT COLON
-	LD 	A,(PRTIDXCNT)
-	SUB	12-2+1			; 12 CHAR FIELD - 1 POS FOR UNIT NUM AND 1 POS FOR COLON
-	NEG
-	CALL	PS_PAD			; PAD N SPACES (SPECIFIED IN A)
-	RET
-;
-; PRINT DISK DEVICE MNEMONIC, DISK UNIT IN C, DEVICE NUMBER IN E
-; USES DRIVER TAG FROM HBIOS
-;
-PS_PRTDDEV:
-	PUSH	DE			; SAVE DEVICE NUMBER (IN E)
-	LD	E,C			; UNIT TO E
-	LD	HL,PS_TAGBUF		; BUFFER FOR TAG
-	LD	BC,BC_SYSGET_DIOTAG	; HBIOS FUNC: GET DISK UNIT TAG
-	RST	08			; CALL HBIOS
-	LD	HL,PS_TAGBUF		; TAG STRING
-	OR	A			; SUCCESS?
-	JR	Z,PS_PRTDDEV1		; IF SO, USE IT
-	LD	HL,PS_DTOTHER		; ELSE UNKNOWN
-PS_PRTDDEV1:
-	CALL	PS_PRT			; PRINT IT, C := CHARS PRINTED
-	LD	A,C			; CHARS PRINTED
-	LD	(PRTIDXCNT),A		; ... FOR PADDING
-	POP	HL			; L := DEVICE NUMBER
-	JR	PS_PRTDEV1		; FINISH LIKE OTHER DEVICES
-;
-; PRINT DEVICE MNEMONIC, DEVTYP/NUM SPECIFIED IN DE
-;
-PS_PRTNUL:
-	LD	HL,PS_STRNUL
-	; FALL THRU TO PS_PRT
-;
-; PRINT STRING AT (HL), $ TERM, RETURN CHARS PRINTED IN C
-;
-PS_PRT:	LD	C,0			; INIT CHAR COUNT
-PS_PRT1:
-	LD	A,(HL)			; GET CHAR
-	INC	HL			; BUMP INDEX
-	CP	'$'			; TERM?
-	RET	Z			; IF SO, DONE
-	CALL	COUT			; PRINT IT
-	INC	C			; BUMP COUNTER
-	JR	PS_PRT1			; AND LOOP
-;
-; PAD 18 CHARACTER FIELD
-;
-PS_PAD18:
-	LD	A,(PRTIDXCNT)
-	LD	C,A
-	JR	PS_PRT18A
-;
-; PRINT STRING AT HL IN 18 CHARACTER FIELD
-;
-PS_PRT18:
-	CALL	PS_PRT			; PRINT $ TERM STRING AT (HL), C:=CHARS PRINTED
-PS_PRT18A:
-	LD	A,18			; 18 CHAR FIELD
-	SUB	C
-;	CALL	PS_PAD			; PAD N SPACES (SPECIFIED IN A)
-;
-; PAD N SPACES SPECIFIED IN A
-;
-PS_PAD:	LD	B,A
-	LD	A,' '
-PS_PAD1:
-	CALL	COUT
-	DJNZ	PS_PAD1
-	RET
-;
-;*****************************************************************************
-; Support Routines
-;*****************************************************************************
-;
-; TODO Ideally we wouldnt import all these here, as they take up quite a
-; bit of space. Util.asm needs to be broken up, or copy required code here
-;
-#IFDEF CPM
-#include "../../HBIOS/util.asm"
-#include "../../HBIOS/decode.asm"
-#include "../../HBIOS/bcd.asm"
-#ELSE
-#include "util.asm"
-#include "decode.asm"
-#include "bcd.asm"
-#ENDIF
-;
-;=======================================================================
-; Console character I/O helper routines (registers preserved)
-;=======================================================================
+; If built as a CPM application, use a private stack
 ;
 #ifdef CPM
-COUT:
-	; Save all incoming registers
+	; setup stack (save old value)
+	ld	(stksav),sp	; save stack
+	ld	sp,stack	; set new stack
+
+	call	main		; do the real work
+
+	ld	sp,(stksav)	; restore stack
+	ret			; return to CP/M w/o restart
+#endif
+
+;
+; Main processing
+;
+main:
+
+#ifdef CPM
+	call	crlf
+#else
+	call	crlf2
+#endif
+	ld	de,str_hdr
+	call	prtstr
+
+	; Character devices
+	ld	c,BF_SYSGET_CIOCNT	; char device count subfunc
+	ld	de,str_name_char	; char string
+	ld	hl,prt_char		; char device print routine
+	call	prt_cat			; handle categort
+
+	; Disk devices
+	ld	c,BF_SYSGET_DIOCNT	; disk device count subfunc
+	ld	de,str_name_disk	; disk string
+	ld	hl,prt_disk		; disk device print routine
+	call	prt_cat			; handle categort
+
+	; Video devices
+	ld	c,BF_SYSGET_VDACNT	; video device count subfunc
+	ld	de,str_name_vid		; video string
+	ld	hl,prt_vid		; video device print routine
+	call	prt_cat			; handle categort
+
+	; Keyboard devicese
+	ld	c,BF_SYSGET_KBDCNT	; keyboard device count subfunc
+	ld	de,str_name_kbd		; keyboard string
+	ld	hl,prt_kbd		; keyboard device print routine
+	call	prt_cat			; handle categort
+
+	; Sound devices
+	ld	c,BF_SYSGET_SNDCNT	; sound device count subfunc
+	ld	de,str_name_snd		; sound string
+	ld	hl,prt_snd		; sound device print routine
+	call	prt_cat			; handle categort
+
+#ifdef CPM
+	call	crlf
+#endif
+
+	ret
+
+;			 0	   1	     2	       3	 4	   5	     6	       7
+;			 01234567890123456789012345678901234567890123456789012345678901234567890123456789
+str_hdr		.db	"Unit        Device      Type              Capacity/Mode\r\n"
+		.db	"----------  ----------  ----------------  --------------------", 0
+
+
+str_name_char	.db	"Char",0
+str_name_disk	.db	"Disk",0
+str_name_vid	.db	"Video",0
+str_name_kbd	.db	"Keyboard",0
+str_name_snd	.db	"Sound",0
+
+str_unk		.db	"???",0
+
+;
+; Print entire category of devices.
+; Entry: C=HBIOS device count function
+;        HL=device specific print routine
+;
+; The first column of the table is printed here, then the
+; device specific routine is called to print the remaining columns.
+;
+prt_cat:
+	push	de
+	push	hl
+	ld	b,BF_SYSGET		; HBIOS func: system info get
+	rst	08			; E := unit count
+	ld	b,e			; move to B for loop count
+	ld	a,e			; move to accum
+	pop	hl
+	pop	de
+	or	a			; zero?
+	ret	z			; if none, just return
+	ld	c,0			; C will be unit index
+prt_cat1:
+	call	crlf			; start a new line
+	call	prtstr			; print device type name
+	call	prtsp			; separator
+	ld	a,c			; device unit number to A
+	call	prtdec8			; print device unit number
+	push	bc			; save loop control
+	push	de			; save device name string ptr
+	push	hl			; save device print routine
+	call	jphl			; call the routine passed in HL, unit still in A
+	pop	hl			; recover device print routine
+	pop	de			; recover device name string
+	pop	bc			; restore loop control
+	inc	c			; bump unit index
+	djnz	prt_cat1		; loop thru all devices
+	ret
+
+;===============================================================================
+; Character Device Listing
+;===============================================================================
+;
+; Print remaining character device columns
+; A=HBIOS unit
+;
+prt_char:
+	push	bc			; save HBIOS unit number
+	ld	bc,BC_SYSGET_CIOTAG	; CIO get tag function
+	call	prt_tag			; print device tag
+	pop	bc			; recover HBIOS unit number
+
+	push	bc			; save HBIOS unit number
+	ld	b,BF_CIODEVICE		; HBIOS func: CIODEVICE
+	rst	08			; get device info
+	ld	a,c			; attributes to A
+	pop	bc			; recover HBIOS unit number
+
+	push	bc			; save HBIOS unit number
+	push	af			; save attributes value (A)
+	call	prt_char_type		; print type field
+	pop	af			; recover attributes (A)
+	pop	bc			; recover HBIOS unit number
+
+	call	prt_char_config		; print device configuration
+
+	ret
+
+;
+; Print character device type field
+; Entry: A=char device attribute byte
+;
+prt_char_type:
+	ld	b,col_type		; cursor to type column
+	call	pad
+
+	rlca				; isolate
+	rlca				; ... two high order
+	and	%00000011		; ... bits
+	ld	de,lst_char_types	; point to char types list
+	call	prtitem			; print item from list
+	ret
+
+lst_char_types:	; Character device type list
+	.db	"RS-232",0
+	.db	"Parallel",0
+	.db	"Terminal",0
+	.db	"Video Term",0,0
+
+;
+; Print character device configuration
+; Entry: A=char device attribute byte, C=HBIOS Char Unit
+;
+prt_char_config:
+	ld	b,col_config		; cursor to config column
+	call	pad
+
+	; query character device config
 	push	af
+	push	bc
+	ld	b,BF_CIOQUERY
+	rst	08			; DE=char device config
+	pop	bc
+	pop	af
+	
+	; branch to port type specific routine
+	and	%11000000		; isolate port type of attribute
+	or	a			; 00=Serial RS-232
+	jr	z,prt_char_ser		; print serial config
+	cp	%01000000		; 01=Parallel
+	jr	z,prt_char_par		; print parallel config
+	cp	%10000000		; 10=Terminal
+	jr	z,prt_char_term		; print terminal config
+	cp	%11000000		; 11=Video Terminal
+	jr	z,prt_char_vterm	; print video terminal config
+	ret
+
+;
+; Print character serial config
+; Entry: DE=Char Device Config
+;
+prt_char_ser:
+	; check for undefined
+	ld	a,d			; test for $ffff
+	and	e
+	inc	a			; set z if DE == $ffff
+	jp	z,prtundef		; handle no config defined
+
+	; print baud rate
+	push	de			; preserve config
+	ld	a,d			; first byte to A
+	and	$1f			; isolate encoded baud rate
+	ld	l,a			; put in l
+	ld	h,0			; H is always zero
+	ld	de,75			; baud rate decode constant
+	call	DECODE			; DE:HL := baud rate
+	call	prtdec32		; print baud rate
+	pop	de			; restore de
+
+	; print data bits
+	push	de			; preserve de
+	call	prtcomma		; formatting
+	ld	a,e			; get config byte
+	and	$03			; isolate data bits value
+	add	a,'5'			; convert to character
+	call	prtchr			; and print
+	pop	de			; restore DE
+
+	; print parity
+	push	de			; preserve DE
+	call	prtcomma		; formatting
+	ld	a,e			; get config byte
+	rrca				; shift relevant bits
+	rrca				; ...
+	rrca				; ...
+	and	$07			; and isolate data bits value
+	ld	hl,str_parmap		; character lookup table
+	call	addhla			; apply offset
+	ld	a,(hl)			; get character
+	call	prtchr			; and print
+	pop	de			; restore DE
+
+	; print stop bits
+	call	prtcomma		; formatting
+	ld	a,e			; get config byte
+	rrca				; shift relevant bits
+	rrca				; ...
+	and	$01			; and isolate data bits value
+	add	a,'1'			; make it a character
+	call	prtchr			; and print
+
+	ret
+
+str_parmap	.db	"NONENMNS"
+
+;
+; Print character parallel config
+; Entry: DE=Char Device Config
+;
+prt_char_par:
+	jp	prtundef		; nothing to print for this
+
+;
+; Print character terminal config
+; Entry: DE=Char Device Config
+;
+prt_char_term:
+	jp	prtundef		; nothing to print for this
+
+;
+; Print character video terminal config
+; Entry: DE=Char Device Config
+;
+prt_char_vterm:
+	call	prtstrd			; print leader
+	.db	"Video=",0
+	ld	a,d			; video unit num
+	call	prt_char_vterm1		; print it
+	
+	call	prtstrd			; print leader
+	.db	",Keyboard=",0
+	ld	a,e			; keyboard unit num
+	jp	prt_char_vterm1		; print it and return
+
+prt_char_vterm1:
+	cp	$ff			; unassigned?
+	jp	z,prtundef		; if so, print "--"
+	jp	prtdec8			; else print unit num
+
+;===============================================================================
+; Disk Device Listing
+;===============================================================================
+;
+; Print remaining disk device columns
+;
+prt_disk:
+	push	bc			; save HBIOS unit number
+	ld	bc,BC_SYSGET_DIOTAG	; get disk device tag
+	call	prt_tag			; ... and print it
+	pop	bc			; recover HBIOS unit number
+
+	push	bc			; save HBIOS unit num (C)
+	ld	b,BF_DIODEVICE		; HBIOS func: DIODEVICE
+	rst	08			; get device info
+	ld	a,c			; attributes to A
+	pop	bc			; restore HBIOS unit num (C)
+	ld	b,a			; attributes to B
+
+	push	bc			; save attributes/HBIOS unit num
+	call	prt_disk_type		; print type field
+	pop	bc			; restore attributes/HBIOS unit num
+
+	call	prt_disk_config		; print config field
+
+	ret
+
+;
+; Print disk device type field
+; Entry: B=disk device attribute byte, C=HBIOS Unit number
+;
+prt_disk_type:
+	ld	a,b			; attributes to A
+
+	ld	b,col_type		; type column
+	call	pad			; align cursor
+
+	bit	7,a			; floppy?
+	ld	de,str_floppy		; preset string
+	jp	nz,prtstr		; is floppy, print and done
+
+	and	$0F			; isolate low 4 bits
+	ld	de,lst_disk_types	; point to disk types list
+	jp	prtitem			; print item from list
+
+str_floppy	.db	"Floppy Disk",0
+
+lst_disk_types:	; Disk type list
+	.db	"Hard Disk",0
+	.db	"CompactFlash",0
+	.db	"SD Card",0
+	.db	"USB Drive",0
+	.db	"ROM Disk",0
+	.db	"RAM Disk",0
+	.db	"Flash ROM",0
+	.db	"RAM Floppy",0
+	.db	"CD-ROM",0
+	.db	"Cartridge",0
+	.db	"SCSI",0
+	.db	"UFI",0
+	.db	"???",0
+	.db	"EEPROM",0,0
+
+;
+; Print disk device configuration
+; Entry: B=disk device attribute byte, C=HBIOS Disk Unit
+;
+prt_disk_config:
+	push	bc			; save attributes/unit number
+	ld	b,col_config		; config column
+	call	pad			; align cursor
+	pop	bc			; restore attributes/unit number
+
+	ld	a,b			; attributes to A
+	bit	7,a			; floppy?
+	jr	nz,prt_disk_fd		; handle floppy
+
+	push	bc			; save attributes/unit number
+	ld	b,BF_DIOCAP		; HBIOS Func: get capacity
+	rst	08			; do it, DE:HL = capacity
+	pop	bc			; restore attributes/unit number
+	jp	nz,prtundef		; handle media undefined
+
+	ld	a,b			; attributes to A
+	and	$0F			; isolate type bits
+	cp	4			; rom disk?
+	jr	z,prt_disk_md		; handle it
+	cp	5			; ram disk?
+	jr	z,prt_disk_md		; handle it
+	cp	6			; flash disk?
+	jr	z,prt_disk_md		; handle it
+	cp	13			; eeprom disk?
+	jr	z,prt_disk_md		; handle it
+
+	jr	prt_disk_hd		; otherwise, hard disk
+
+;
+; Print memory disk config
+; Entry: B=attributes, DE:HL=Disk device capacity
+;
+prt_disk_md:
+	res	7,d			; clear LBA bit
+	ld	b,1			; 1 bit shift to convert blocks --> KB
+	call	srl32			; right shift
+	call	prtdec32		; print dword in decimal
+	call	prtstrd			; print suffix
+	.db	"KB",0
+	call	prtstrd			; print suffix
+	.db	",LBA",0		; indicate LBA addressing
+	ret				; done
+
+;
+; Print floppy disk config
+; Entry: B=attributes
+;
+prt_disk_fd:
+	; form factor
+	ld	a,b			; attributes to A
+	and	%00011000		; isolate form factor
+	rrca				; shift
+	rrca
+	rrca
+	ld	de,lst_fd_ff		; point to list
+	call	prtitem			; print indexed item
+
+	; sides
+	ld	a,b			; attributes to A
+	and	%00000100		; isolate sides
+	rrca				; shift
+	rrca
+	ld	de,lst_fd_sid		; point to list
+	call	prtitem			; print indexed item
+
+	; density
+	ld	a,b			; attributes to A
+	and	%00000011		; isolate density
+	ld	de,lst_fd_den		; point to list
+	call	prtitem			; print indexed item
+
+	call	prtstrd			; CHS addressing
+	.db	",CHS",0
+
+	ret
+
+lst_fd_ff:	; Form factor list
+	.db	"8\",",0
+	.db	"5.25\",",0
+	.db	"3.5\",",0
+	.db	"Other,",0,0
+
+lst_fd_sid:	; Sides list
+	.db	"SS/",0
+	.db	"DS/",0,0
+
+lst_fd_den:	; Density list
+	.db	"SD",0
+	.db	"DD",0
+	.db	"HD",0
+	.db	"ED",0,0
+
+;
+; Print hard disk config
+; Entry: B=attributes, DE:HL=Disk device capacity
+;
+prt_disk_hd:
+	res	7,d			; clear LBA bit
+	ld	b,11			; 11 bit shift to convert blocks --> MB
+	call	srl32			; right shift
+	call	prtdec32		; print dword in decimal
+	call	prtstrd			; print suffix
+	.db	"MB",0
+	call	prtstrd			; LBA addressing
+	.db	",LBA",0
+	ret				; done
+
+;===============================================================================
+; Video Device Listing
+;===============================================================================
+;
+; Print remaining video device columns
+;
+prt_vid:
+	push	bc			; save HBIOS unit number
+	ld	bc,BC_SYSGET_VDATAG	; get video device tag
+	call	prt_tag			; ... and print it
+	pop	bc			; recover HBIOS unit number
+
+
+	push	bc			; save HBIOS unit number
+	call	prt_vid_type		; print type column
+	pop	bc			; recover HBIOS unit number
+	
+	call	prt_vid_config		; print config column
+	
+	ret
+
+;
+; Print video device type field
+; Entry: C=HBIOS Video Unit
+;
+prt_vid_type:
+	ld	b,col_type		; type column
+	call	pad			; align cursor
+
+	call	prtstrd			; always a CRT, say so
+	.db	"CRT",0
+
+	ret
+
+;
+; Print video device configuration
+; Entry: C=HBIOS Video Unit
+;
+prt_vid_config:
+	ld	b,col_config		; config column
+	call	pad			; align cursor
+
+	call	prtstrd			; prefix string
+	.db	"Text,",0
+
+	ld	b,BF_VDAQRY		; HBIOS Func: video query
+	ld	hl,0			; no font bitmap buffer
+	rst	08			; do it, D=rows, E=cols
+	ld	a,e			; cols to A
+	call	prtdec8			; print it
+	ld	a,'x'			; formatting
+	call	prtchr
+	ld	a,d			; rows to A
+	call	prtdec8			; print it
+	ret
+
+;===============================================================================
+; Keyboard Device Listing
+;===============================================================================
+;
+; Print remaining keyboard device columns
+;
+prt_kbd:
+	push	bc			; save HBIOS unit number
+	ld	bc,BC_SYSGET_KBDTAG	; get keyboard device tag
+	call	prt_tag			; ... and print it
+	pop	bc			; recover HBIOS unit number
+
+	push	bc			; save HBIOS unit number
+	call	prt_kbd_type		; print type column
+	pop	bc			; recover HBIOS unit number
+	
+	call	prt_kbd_config		; print config column
+	
+	ret
+
+;
+; Print keyboard device type field
+; Entry: C=HBIOS Keyboard Unit
+;
+prt_kbd_type:
+	ld	b,col_type		; type column
+	call	pad			; align cursor
+
+	call	prtstrd			; always a Keyboard
+	.db	"Keyboard",0
+
+	ret
+
+;
+; Print keyboard device configuration
+; Entry: C=HBIOS Keyboard Unit
+;
+prt_kbd_config:
+	ld	b,col_config
+	call	pad
+
+	jp	prtundef		; nothing to print here
+
+;===============================================================================
+; Sound Device Listing
+;===============================================================================
+;
+; Print remaining sound device columns
+;
+prt_snd:
+	push	bc			; save HBIOS unit number
+	ld	bc,BC_SYSGET_SNDTAG	; get sound device tag
+	call	prt_tag			; ... and print it
+	pop	bc			; recover HBIOS unit number
+
+	push	bc			; save HBIOS unit number
+	call	prt_snd_type		; print type column
+	pop	bc			; recover HBIOS unit number
+	
+	call	prt_snd_config		; print config column
+	
+	ret
+
+;
+; Print sound device type field
+; Entry: C=HBIOS Sound Unit
+;
+prt_snd_type:
+	ld	b,col_type		; type column
+	call	pad			; align cursor
+
+	ld	b,BF_SNDQUERY		; sound query function
+	ld	e,BF_SNDQ_DEV		; device sub-function
+	rst	08			; B=device
+
+	ld	a,b			; device to A
+	ld	de,lst_snd_types	; point to list
+	call	prtitem			; print item
+
+	ret
+
+lst_snd_types:	; Sound device types
+	.db	"SN76489",0
+	.db	"AY-3-8910",0
+	.db	"I/O PORT",0
+	.db	"YM2612",0
+	.db	"SAA1099",0,0
+
+;
+; Print sound device configuration
+; Entry: C=HBIOS Sound Unit
+;
+prt_snd_config:
+	ld	b,col_config		; config column
+	call	pad			; align cursor
+
+	ld	b,BF_SNDQUERY		; sound query function
+	ld	e,BF_SNDQ_CHCNT		; channel count subfunction
+	rst	08			; B/C=left/right channel count
+
+	ld	a,b			; left count to A
+	call	prtdec8			; print it
+	ld	a,'+'			; formatting
+	call	prtchr
+	ld	a,c			; right count to A
+	call	prtdec8			; print it
+
+	call	prtstrd			; print suffix
+	.db	" CHANNELS",0
+	
+	ret
+
+;===============================================================================
+; Utility Functions
+;===============================================================================
+
+;
+; Print a device tag
+;   A:  unit number
+;   BC: hbios sysget tag function (BC_SYSGET_XXXTAG)
+;
+prt_tag:
+	push	bc			; save function ptr
+	ld	b,col_device			; move to column 12
+	call	pad			; do it
+	pop	bc			; restore function ptr
+	ld	e,a			; HBIOS unit to E
+	ld	hl,tagbuf		; buffer for tag
+	rst	08			; call HBIOS
+	ld	de,tagbuf		; tag string
+	or	a			; success?
+	jr	z,prt_tag1		; if ok, skip ahead
+	ld	de,str_unk		; else set to unknown
+prt_tag1:
+	call	prtstr			; print it
+	ld	a,':'			; colon
+	call	prtchr			; print it
+	ret
+
+;
+; Print character in A.
+; Screen column position is maintained in col.
+; The only control characters handled are CR and LF.
+; No registers modified.
+;
+prtchr:
+	push	af		; save registers
 	push	bc
 	push	de
 	push	hl
-;
-	; Print the character via BDOS
+
+#ifdef CPM
+	; print the character via BDOS
 	push	af
 	ld	e,a		; character to print in E
 	ld	c,$02		; BDOS function to output a character
-	call	BDOS		; do it
+	call	bdos		; do it
 	pop	af
-;
-	; Restore all registers
-	pop	hl
-	pop	de
-	pop	bc
-	pop	af
-	ret
-#else
-  #if (BIOS == BIOS_WBW)
-;
-; Output character from A
-;
-COUT:
-	; Save all incoming registers
-	push	af
-	push	bc
-	push	de
-	push	hl
-;
-	; Output character to console via HBIOS
-	ld	e,a			; output char to E
-	ld	c,CIO_CONSOLE		; output to current HBIOS console
-	ld	b,BF_CIOOUT		; HBIOS func: output char
-	rst	08			; HBIOS outputs character
-;
-	; Restore all registers
-	pop	hl
-	pop	de
-	pop	bc
-	pop	af
-	ret
-;
-  #endif
-;
-  #if (BIOS == BIOS_UNA)
-;
-; Output character from A
-;
-COUT:
-	; Save all incoming registers
-	push	af
-	push	bc
-	push	de
-	push	hl
-;
-	; Output character to console via UBIOS
-	ld	e,a
-	ld	bc,$12
-	rst	08
-;
-	; Restore all registers
-	pop	hl
-	pop	de
-	pop	bc
-	pop	af
-	ret
-;
-  #endif
 #endif
-;
-;===============================================================================
-; Static Strings and Data
-;===============================================================================
-;
-PS_STRNUL	.TEXT	"--$"		; DISPLAY STRING FOR NUL VALUE
-PS_TAGBUF	.FILL	16,0		; BUFFER FOR DIOTAG FUNC
-;
-#IFDEF CPM
-STKSAV		.DW	0		; CCP STACK POINTER
-		.FILL	128,0		; LOCAL STACK
-STACK		.EQU	$		; LOCAL STACK TOP
-#ENDIF
-;
-; DISK TYPE STRINGS
-;
-PS_DTFLOP	.TEXT	"Floppy Disk$"
-PS_DTHARD	.TEXT	"Hard Disk$"
-PS_DTCF		.TEXT	"CompactFlash$"
-PS_DTSD		.TEXT	"SD Card$"
-PS_DTUSB	.TEXT	"USB Drive$"
-PS_DTROM	.TEXT	"ROM Disk$"
-PS_DTRAM	.TEXT	"RAM Disk$"
-PS_DTFSH	.TEXT	"Flash ROM$"
-PS_DTRF		.TEXT	"RAM Floppy$"
-PS_DTCD		.TEXT	"CD-ROM$"
-PS_DTCRT	.TEXT	"Cartridge$"
-PS_DTOUSBSCI	.TEXT	"SCSI$"
-PS_DTOUSBUFI	.TEXT	"UFI$"
-PS_DTOTHER	.TEXT	"???$"
-PS_DTEE		.TEXT	"EEPROM$"
+
+#ifdef HBIOS
+	; Print character via HBIOS console
+	ld	e,a		; output char to E
+	ld	c,CIO_CONSOLE	; output to current HBIOS console
+	ld	b,BF_CIOOUT	; HBIOS func: output char
+	rst	08		; HBIOS outputs character
+#endif
+
+	; update current screen column
+	ld	hl,col		; hl points to col value
+	cp	cr		; carriage return?
+	jr	z,prtchr1	; handle cr
+	cp	lf		; linefeed?
+	jr	z,prtchr2	; ignore linefeed
+	inc	(hl)		; else inc col
+	jr	prtchr2		; and continue
+prtchr1:
+	xor	a		; zero to A
+	ld	(hl),a		; append NUL terminator
+prtchr2:
+	pop	hl		; restore registers
+	pop	de
+	pop	bc
+	pop	af
+	ret
+
+prtsp:
+	; shortcut to print a space preserving all regs
+	push	af		; save af
+	ld	a,' '		; load dot char
+	call	prtchr		; print it
+	pop	af		; restore af
+	ret			; done
+
+prtcomma:
+	; shortcut to print a comma preserving all regs
+	push	af		; save af
+	ld	a,','		; load dot char
+	call	prtchr		; print it
+	pop	af		; restore af
+	ret			; done
+
+prtundef:
+	; shortcut to print "--" for undefined
+	push	af		; save af
+	ld	a,'-'		; load dash char
+	call	prtchr		; print it
+	call	prtchr		; ... twice
+	pop	af		; restore af
+	ret			; done
 
 ;
-; FLOPPY ATTRIBUTE STRINGS
+; Print a string direct: referenced by pointer at top of stack
+; String must be terminated by NUL
+; Usage:
+;   call prtstrd
+;   .db  "hello",0
 ;
-PS_FLP_FSTR:	.TEXT	"8\",$"		; PS_FLP8
-		.TEXT	"5.25\",$"	; PS_FLP5
-		.TEXT	"3.5\",$"	; PS_FLP3
-		.TEXT	"???\",$"	; PS_FLPN
+prtstrd:
+	ex	(sp),hl		; save HL, string address to HL
+	push	af		; save AF
+
+prtstrd1:
+	ld	a,(hl)		; next char
+	inc	hl		; bump past it (and past the null at end)
+	or	a		; null?
+	jr	z,prtstrd2	; done if so
+	call	prtchr		; print it
+	jr	prtstrd1	; loop
+prtstrd2:
+	pop	af		; recover AF
+	ex	(sp),hl		; recover HL, new return address to TOS
+	ret
+
 ;
-PS_FLP_SSTR:	.TEXT	"SS/$"		; PS_FLPSS
-		.TEXT	"DS/$"		; PS_FLPDS
+; Print a zero terminated string at (DE) without destroying any registers
 ;
-PS_FLP_DSTR:	.TEXT	"SD$"		; PS_FLPSD
-		.TEXT	"DD$"		; PS_FLPDD
-		.TEXT	"HD$"		; PS_FLPHD
-		.TEXT	"ED$"		; PS_FLPED
+prtstr:
+	push	de		; save DE
 ;
-; CHARACTER DEVICE STRINGS
+prtstr1:
+	ld	a,(de)		; get next char
+	or	a		; NUL?
+	jr	z,prtstr2	; done if so
+	call	prtchr		; print char
+	inc	de		; bump ptr
+	jr	prtstr1		; loop
 ;
-PS_SDUART	.TEXT	"UART$"
-PS_SDASCI	.TEXT	"ASCI$"
-PS_SDTERM	.TEXT	"TERM$"
-PS_SDPRPCON	.TEXT	"PRPCON$"
-PS_SDPPPCON	.TEXT	"PPPCON$"
-PS_SDSIO	.TEXT	"SIO$"
-PS_SDACIA	.TEXT	"ACIA$"
-PS_SDPIO	.TEXT	"PIO$"
-PS_SDUF		.TEXT	"UF$"
-PS_SDDUART	.TEXT	"DUART$"
-PS_SDZ2U	.TEXT	"Z2U$"
-PS_SDLPT	.TEXT	"LPT$"
-PS_SDESPCON	.TEXT	"ESPCON$"
-PS_SDESPSER	.TEXT	"ESPSER$"
-PS_SDSCON	.TEXT	"SCON$"
-PS_SDSSER	.TEXT	"SSER$"
-PS_SDEZ80	.TEXT	"EZ80$"
-PS_SDDLPSER	.TEXT	"DLPSER$"
-PS_SDTSER	.TEXT	"TSER$"
-PS_SDSCC	.TEXT	"SCC$"
-PS_SDTTY	.TEXT	"TTY$"
-PS_SDANSI	.TEXT	"ANSI$"
+prtstr2:
+	pop	de		; restore registers
+	ret
 ;
-; CHARACTER SUB TYPE STRINGS
+; Print a string from a list of NUL separated items
+; Entry: DE=list address, A=index
+; Uses: AF, BC, DE
+; Two NULs indicate the end of the list.  This means that
+; all items must contain at least 1 real character and
+; NULs cannot be imbedded in list items.
 ;
-PS_STRS232	.TEXT	"RS-232$"
-PS_STTERM	.TEXT	"Terminal$"
-PS_STPPT	.TEXT	"Parallel$"
+prtitem:
+	ld	c,0		; init item idx
+	ld	b,a		; B=desire item
+	
+prtitem1:
+	; A list item that starts with a NUL signifies the
+	; end of the list was reached.
+	ld	a,(de)		; get current char
+	or	a		; check for NUL
+	jr	z,prtitem3	; if so, handle it
+
+	ld	a,c		; get current item idx
+	cp	b		; compare with desired
+	jp	z,prtstr	; if equal, print string
+
+prtitem2:
+	; find next item
+	ld	a,(de)		; get cur char
+	inc	de
+	or	a		; NUL separator
+	jr	nz,prtitem2	; loop thru item
+	inc	c		; bump item idx
+	jr	prtitem1	; and check it
+
+prtitem3:
+	ld	de,str_unk	; load unknown string pointer
+	jp	prtstr		; ... and print it
 ;
-PS_STPARMAP	.DB	"NONENMNS"
+; Pad output with blanks to column specified in B
 ;
-; VIDEO DEVICE STRINGS
+pad:
+	push	af		; save registers
+	push	bc
+pad1:
+	ld	a,(col)		; get current col
+	cp	b		; compare to target
+	jr	nc,pad2		; if >= target, done
+	call	prtsp		; print another space char
+	jr	pad1		; and loop
+pad2:
+	pop	bc		; recover registers
+	pop	af
+	ret
+
 ;
-PS_VDVDU	.TEXT	"VDU$"
-PS_VDCVDU	.TEXT	"CVDU$"
-PS_VDGDC	.TEXT	"GDC$"
-PS_VDTMS	.TEXT	"TMS$"
-PS_VDVGA	.TEXT	"VGA$"
-PS_VDVRC	.TEXT	"VRC$"
-PS_VDEF		.TEXT	"EF$"
-PS_VDFV		.TEXT	"FV$"
-PS_VDXOSERA	.TEXT	"XOSERA$"
+; Shift DE:HL by B bits
 ;
-; VIDEO TYPE STRINGS
+srl32:
+	; rotate right 32 bits, high order bits become zero
+	srl	d
+	rr	e
+	rr	h
+	rr	l
+	djnz	srl32
+	ret
+
 ;
-PS_VTCRT	.TEXT	"CRT$"
+; Print A (prtdec8) or DE:HL (prtdec32) in decimal, no leading zeroes.
+; All registers preserved.
 ;
-; KEYBOARD DEVICE STRINGS
+prtdec8:
+	push	de
+	push	hl
+	ld	l,a		; DE:HL := A
+	ld	h,0
+	ld	d,h
+	ld	e,h
+	call	prtdec32
+	pop	hl
+	pop	de
+	ret
 ;
-PS_KDPSK	.TEXT	"PSK$"
-PS_KDPPK	.TEXT	"PPK$"
-PS_KDMKY	.TEXT	"MKY$"
-PS_KDNABUKB	.TEXT	"NABUKB$"
-PS_KDUSBKYB	.TEXT	"USBKYB$"
-PS_KDTKY	.TEXT	"TKY$"
+prtdec32:
+	push	af
+	push	bc
+	push	de
+	push	hl
+	call	prtdec1
+	pop	hl
+	pop	de
+	pop	bc
+	pop	af
+	ret
 ;
-; KEYBOARD TYPE STRINGS
+; Divide DE:HL by 10 and print the remainder as the last digit, after
+; first calling itself to print the quotient if it is not zero.  Uses
+; up to 4 bytes of stack per digit (40 bytes for 10 digits).
 ;
-PS_KTKBD	.TEXT	"Keyboard$"
+prtdec1:
+	; DE:HL := DE:HL / 10, A := remainder
+	ld	b,32		; 32 bits
+	xor	a		; remainder := 0
+prtdec2:
+	add	hl,hl		; shift DE:HL left
+	rl	e		; ...
+	rl	d		; ... high bit into carry
+	rla			; ... and into remainder
+	cp	10		; remainder >= 10?
+	jr	c,prtdec3	; if not, quotient bit is 0
+	sub	10		; else subtract 10
+	inc	l		; ... and set quotient bit
+prtdec3:
+	djnz	prtdec2		; loop for all bits
+	push	af		; save this digit
+	ld	a,h		; quotient zero?
+	or	l
+	or	d
+	or	e
+	call	nz,prtdec1	; if not, print higher digits first
+	pop	af		; recover digit
+	add	a,'0'		; make it ASCII
+	jp	prtchr		; print it and return
+
 ;
-; SOUND DEVICE STRINGS
+; Start a new line
 ;
-PS_SDSND	.TEXT	"SND$"
+crlf2:
+	call	crlf		; two of them
+crlf:
+	push	af		; preserve AF
+	ld	a,13		; <CR>
+	call	prtchr		; print it
+	ld	a,10		; <LF>
+	call	prtchr		; print it
+	pop	af		; restore AF
+	ret
+
+
 ;
-; SOUND TYPE STRINGS
+; Add the value in A to HL (HL := HL + A)
 ;
-PS_SDSN76489	.TEXT	"SN76489$"
-PS_SDAY38910	.TEXT	"AY-3-8910$"
-PS_SDBITMODE	.TEXT	"I/O PORT$"
-PS_SDYM2612	.TEXT	"YM2612$"
+addhla:
+	add	a,l		; A := A + L
+	ld	l,a		; Put result back in L
+	ret	nc		; if no carry, we are done
+	inc	h		; if carry, increment H
+	ret			; and return
+
+
+
 ;
-;			 0	   1	     2	       3	 4	   5	     6	       7
-;			 01234567890123456789012345678901234567890123456789012345678901234567890123456789
-PS_STRHDR	.TEXT	"Unit        Device      Type              Capacity/Mode\r\n"
-		.TEXT	"----------  ----------  ----------------  --------------------\r\n$"
+; Jump indirect to address in HL
+;
+jphl:
+	jp	(hl)
+
 ;
 ;===============================================================================
-; Working data
+; Additional Code Modules
 ;===============================================================================
 ;
-HB_BCDTMP	.FILL	5,0		; BCD NUMBER STORAGE (TEMP)
+
+#ifdef CPM
+  #include "../../HBIOS/decode.asm"
+#endif
+
+#ifdef HBIOS
+  #include "decode.asm"
+#endif
+
 ;
 ;===============================================================================
+; Diagnostic Routines
+;===============================================================================
 ;
-#IFDEF HBIOS
-; IT IS CRITICAL THAT THE FINAL BINARY BE EXACTLY DEV_SIZ BYTES.
-; THIS GENERATES FILLER AS NEEDED.  IT WILL ALSO FORCE AN ASSEMBLY
-; ERROR IF THE SIZE EXCEEDS THE SPACE ALLOCATED.
+
+#ifdef DEBUG
+
 ;
-SLACK	.EQU	(DEV_END - $)
+; Print the value in A in hex without destroying any registers
 ;
-  #IF (SLACK < 0)
-	.ECHO	"*** DEVICE LIST SIZE IS TOO BIG!!!\n"
-	!!!	; FORCE AN ASSEMBLY ERROR
-  #ENDIF
+prthex:
+	push	af		; save AF
+	push	de		; save DE
+	call	hexascii	; convert value in A to hex chars in DE
+	ld	a,d		; get the high order hex char
+	call	prtchr		; print it
+	ld	a,e		; get the low order hex char
+	call	prtchr		; print it
+	pop	de		; restore DE
+	pop	af		; restore AF
+	ret			; done
 ;
-	.FILL	SLACK,$00
-	.ECHO	"Device List space remaining: "
-	.ECHO	SLACK
-	.ECHO	" bytes.\n"
-#ENDIF
+; print the hex word value in bc
 ;
-	.END
+prthexword:
+	push	af		; save AF
+	ld	a,b		; high byte
+	call	prthex		; print in hex
+	ld	a,c		; low byte
+	call	prthex		; print in hex
+	pop	af		; restore AF
+	ret
+;
+; Convert binary value in A to ascii hex characters in DE
+;
+hexascii:
+	ld	d,a		; save A in D
+	call	hexconv		; convert low nibble of A to hex
+	ld	e,a		; save it in E
+	ld	a,d		; get original value back
+	rlca			; rotate high order nibble to low bits
+	rlca
+	rlca
+	rlca
+	call	hexconv		; convert nibble
+	ld	d,a		; save it in D
+	ret			; done
+;
+; Convert low nibble of A to ascii hex
+;
+hexconv:
+	and	$0F	     	; low nibble only
+	add	a,$90
+	daa
+	adc	a,$40
+	daa
+	ret
+
+#endif
+
+;
+;===============================================================================
+; Storage Section
+;===============================================================================
+;
+col	.db	0		; current screen column
+tagbuf	.fill	16,0		; driver tag from HBIOS (DIOTAG)
+
+#ifdef CPM
+stksav	.dw	0		; stack pointer saved at start
+	.fill	stksiz,0	; stack
+stack	.equ	$		; stack top
+#endif
+
+#ifdef HBIOS
+
+; It is critical that the final binary be exactly DEV_SIZ bytes.
+; This generates filler as needed.  It will also force an assembly
+; error if the size exceeds the space allocated.
+
+slack	.equ	(DEV_END - $)
+
+  #if (slack < 0)
+	.echo	"*** Device List size is too big!!!\n"
+	!!!	; force an assembly error
+  #endif
+
+	.fill	slack,$00
+	.echo	"Device List space remaining: "
+	.echo	slack
+	.echo	" bytes.\n"
+#endif
+
+	.end

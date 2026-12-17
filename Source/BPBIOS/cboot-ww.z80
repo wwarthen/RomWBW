@@ -610,33 +610,29 @@ DMPR9:	POP	HL		; Recover drive table pointer
 	DJNZ	DMPR1		; Loop thru all
 	RET
 
-; Print the device tag and device number (e.g. HDSK0) of HBIOS disk
-; unit A.  The tag is "???" if HBIOS does not support DIOTAG.  This is
-; the same as PDEV in the RomWBW CBIOS.  Uses AF,BC,DE,HL.
+; Print the device name, tag and device number (e.g. HDSK0), of HBIOS
+; disk unit A.  HBIOS DIOTAG returns the complete name as a null
+; terminated string.  The name is "???" if HBIOS does not support
+; DIOTAG.  This is the same as PDEV in the RomWBW CBIOS.  Uses
+; AF,BC,DE,HL.
 
 PDEV:	LD	E,A		; E := unit
-	PUSH	DE		; Save unit
-	LD	BC,BC_SYSGET_DIOTAG	; HBIOS Func: Get Disk Unit Tag
-	LD	HL,TAGBUF	; Buffer for tag
+	LD	BC,BC_SYSGET_DIOTAG	; HBIOS Func: Get Disk Device Name
+	LD	HL,TAGBUF	; Buffer for name
 	RST	08		; A := status
-	LD	HL,TAGBUF	; Tag string
+	LD	HL,TAGBUF	; Name string
 	OR	A		; Success?
 	JR	Z,PDEV1		; Use it if so
 	LD	HL,DEVUNK	; Else unknown
-PDEV1:	LD	A,(HL)		; Get tag character
-	CP	'$'		; End of tag?
-	JR	Z,PDEV2		; Done if so
+PDEV1:	LD	A,(HL)		; Get name character
+	OR	A		; End of name (null)?
+	RET	Z		; Done if so
 	LD	C,A
 	PUSH	HL
 	CALL	CONOUT		; Print it
 	POP	HL
 	INC	HL		; Next char
 	JR	PDEV1		; ... and loop
-PDEV2:	POP	BC		; C := unit
-	LD	B,BF_DIODEVICE	; HBIOS Func: Device Info
-	RST	08		; E := device number
-	LD	A,E		; Print it and return
-	; Fall thru
 
 ; Print A in decimal, leading zeros suppressed.  Based on the 8080
 ; routine by Bill Gates: each level divides by 10 and recurses on the
@@ -662,7 +658,7 @@ PDEC2:	ADD	HL,BC		; Subtract 10
 	LD	C,A
 	JP	CONOUT		; Print it and return
 
-DEVUNK:	DEFB	'???$'		; Tag if HBIOS has no DIOTAG
+DEVUNK:	DEFB	'???',0		; Name if HBIOS has no DIOTAG
 ;.....
 ; Offset to and get ENV Address and respective element size
 

@@ -15,7 +15,7 @@
 #defcont \	.text	tag
 #defcont \	call	PRTEQ
 #defcont \	ld	hl,val
-#defcont \	call	PRTDEC
+#defcont \	call	PRTDEC16
 #defcont \	call	EOL
 ;
 ; Program starts here
