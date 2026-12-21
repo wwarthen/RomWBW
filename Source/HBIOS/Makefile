@@ -43,6 +43,7 @@ DIST_ROMS := \
 	NABU_std \
 	SZ80_std \
 	SZ80_t35_std \
+	SZ80_fpga_std \
 	MSX_std \
 	MECB_std \
 	UNA_std

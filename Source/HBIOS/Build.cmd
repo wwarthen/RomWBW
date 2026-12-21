@@ -266,6 +266,7 @@ call Build EPITX std || exit /b
 call Build NABU std || exit /b
 call Build SZ80 std || exit /b
 call Build SZ80 t35_std || exit /b
+call Build SZ80 fpga_std || exit /b
 call Build UNA std || exit /b
 call Build MSX std || exit /b
 call Build MECB std || exit /b

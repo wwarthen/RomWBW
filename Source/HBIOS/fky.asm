@@ -6,8 +6,8 @@
 ;
 ; TODO:
 ;
-TKY_IO_DATA	.EQU	$03
-TKY_IO_STAT	.EQU	$02
+FKY_IO_DATA	.EQU	$03
+FKY_IO_STAT	.EQU	$02
 ;
 ;__________________________________________________________________________________________________
 ; DATA CONSTANTS
@@ -18,34 +18,34 @@ TKY_IO_STAT	.EQU	$02
 ;   HBIOS MODULE HEADER
 ;--------------------------------------------------------------------------------------------------
 ;
-ORG_TKY	.EQU	$
+ORG_FKY	.EQU	$
 ;
-	.DW	SIZ_TKY			; MODULE SIZE
-	.DW	TKY_INITPHASE		; ADR OF INIT PHASE HANDLER
+	.DW	SIZ_FKY			; MODULE SIZE
+	.DW	FKY_INITPHASE		; ADR OF INIT PHASE HANDLER
 	.DB	01H			; MODULE INFO BYTE
 ;
-TKY_INITPHASE:
+FKY_INITPHASE:
 	; INIT PHASE HANDLER, A=PHASE
 	;CP	HB_PHASE_PREINIT	; PREINIT PHASE?
-	;JP	Z,TKY_PREINIT		; DO PREINIT
+	;JP	Z,FKY_PREINIT		; DO PREINIT
 	CP	HB_PHASE_INIT		; INIT PHASE?
-	JP	Z,TKY_INIT		; DO INIT
+	JP	Z,FKY_INIT		; DO INIT
 	RET				; DONE
 ;
-		DEVECHO	"TKY:"
+		DEVECHO	"FKY:"
 		DEVECHO " IO="
-		DEVECHO TKY_IO_DATA
+		DEVECHO FKY_IO_DATA
 		DEVECHO	"\n"
 ;
 ;__________________________________________________________________________________________________
 ; KEYBOARD INITIALIZATION
 ;__________________________________________________________________________________________________
 ;
-TKY_INIT:
-	LD	IY,TKY_DDB		; POINTER TO DDB
+FKY_INIT:
+	LD	IY,FKY_DDB		; POINTER TO DDB
 ;
 	CALL	DRV_PRTTAG_NL		; ANNOUNCE DEVICE
-	LD	A,TKY_IO_DATA		; PORT SETTING
+	LD	A,FKY_IO_DATA		; PORT SETTING
 	CALL	DRV_PRTIO
 ;
 	; CURENTLY JUST ASSUMES DEVICE IS PRESENT
@@ -59,25 +59,25 @@ TKY_INIT:
 ;
 ; DEVICE DATA BLOCK
 ;
-TKY_DDB:
-	.DW	TKY_FNTBL		; DRIVER FUNCTION TABLE ADDRESS				
+FKY_DDB:
+	.DW	FKY_FNTBL		; DRIVER FUNCTION TABLE ADDRESS				
 	.DB	'K'			; DRIVER TYPE						
 	.DB	$FF			; HBIOS UNIT NUMBER (FILLED DYNAMICALLY, $FF=NONE)	
 	.DB	0			; DRIVER UNIT NUMBER (ONLY ONE UNIT POSSIBLE)		
 	.DB	ERR_NONE		; DEVICE STATUS (HBIOS STATUS)				
-	.DW	TKY_STR_TAG		; DRIVER TAG STRING PTR					
+	.DW	FKY_STR_TAG		; DRIVER TAG STRING PTR					
 
-TKY_STR_TAG	.DB	"TKY",0
+FKY_STR_TAG	.DB	"FKY",0
 ;
 ; DRIVER FUNCTION TABLE
 ;
-TKY_FNTBL:
-	.DW	TKY_STAT
-	.DW	TKY_FLUSH
-	.DW	TKY_READ
-	.DW	TKY_DEVICE
-#IF (($ - TKY_FNTBL) != (KBD_FNCNT * 2))
-	.ECHO	"*** INVALID TKY FUNCTION TABLE ***\n"
+FKY_FNTBL:
+	.DW	FKY_STAT
+	.DW	FKY_FLUSH
+	.DW	FKY_READ
+	.DW	FKY_DEVICE
+#IF (($ - FKY_FNTBL) != (KBD_FNCNT * 2))
+	.ECHO	"*** INVALID FKY FUNCTION TABLE ***\n"
 	!!!!!
 #ENDIF
 ;
@@ -85,8 +85,8 @@ TKY_FNTBL:
 ; KEYBOARD STATUS
 ;__________________________________________________________________________________________________
 ;
-TKY_STAT:
-	IN	A,(TKY_IO_STAT)		; READ STATUS PORT
+FKY_STAT:
+	IN	A,(FKY_IO_STAT)		; READ STATUS PORT
 	AND	$01			; MASK FOR CHAR WAITING
 	JP	Z,CIO_IDLE		; RET VIA IDLE PROCESSING IF NO KEY
 	RET				; ELSE RETURN WITH A=1 AND NZ
@@ -95,7 +95,7 @@ TKY_STAT:
 ; KEYBOARD FLUSH
 ;__________________________________________________________________________________________________
 ;
-TKY_FLUSH:
+FKY_FLUSH:
 	; IGNORED FOR NOW
 	XOR	A
 	RET
@@ -107,10 +107,10 @@ TKY_FLUSH:
 ;   SPECIAL VALUES LIKE PGUP, ARROWS, FUNCTION KEYS, ETC.
 ;__________________________________________________________________________________________________
 ;
-TKY_READ:
-	CALL	TKY_STAT		; KEY READY?
-	JR	Z,TKY_READ		; NOT READY, KEEP TRYING
-	IN	A,(TKY_IO_DATA)		; GET THE KEY
+FKY_READ:
+	CALL	FKY_STAT		; KEY READY?
+	JR	Z,FKY_READ		; NOT READY, KEEP TRYING
+	IN	A,(FKY_IO_DATA)		; GET THE KEY
 	LD	E,A			; MOVE TO E
 	LD	C,0			; NO VALUE HERE
 	LD	D,0			; NO VALUE HERE
@@ -121,8 +121,8 @@ TKY_READ:
 ; KEYBOARD DEVICE
 ;__________________________________________________________________________________________________
 ;
-TKY_DEVICE:
-	LD	D,KBDDEV_TKY		; DEVICE TYPE
+FKY_DEVICE:
+	LD	D,KBDDEV_FKY		; DEVICE TYPE
 	LD	E,(IY+DDB_DEVNUM)	; PHYSICAL UNIT
 	XOR	A			; SIGNAL SUCCESS
 	RET
@@ -131,9 +131,9 @@ TKY_DEVICE:
 ;   HBIOS MODULE TRAILER
 ;--------------------------------------------------------------------------------------------------
 ;
-END_TKY	.EQU	$
-SIZ_TKY	.EQU	END_TKY - ORG_TKY
+END_FKY	.EQU	$
+SIZ_FKY	.EQU	END_FKY - ORG_FKY
 ;	
-	MEMECHO	"TKY occupies "
-	MEMECHO	SIZ_TKY
+	MEMECHO	"FKY occupies "
+	MEMECHO	SIZ_FKY
 	MEMECHO	" bytes.\n"

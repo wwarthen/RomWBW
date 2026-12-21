@@ -16,6 +16,7 @@ Version 3.7
 - WBW: Upgrade FAT to FsFat R0.16
 - WBW: Added DIO_GETTAG function to retrieve driver names
 - WBW: CBIOS refactor adds buffer space, syncs with CPM3 & BPBIOS
+- WBW: Add support for S100 FPGA Z80 Cyclone IV baord
 
 Version 3.6
 -----------
