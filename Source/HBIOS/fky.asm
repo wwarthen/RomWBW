@@ -1,6 +1,6 @@
 ;__________________________________________________________________________________________________
 ;
-;	KEYBOARD DRIVER FOR S100 T35 Z80 FPGA
+;	KEYBOARD DRIVER FOR S100 FPGA Z80 FPGA
 ;
 ;__________________________________________________________________________________________________
 ;
@@ -103,7 +103,7 @@ FKY_FLUSH:
 ;__________________________________________________________________________________________________
 ; KEYBOARD READ
 ;
-;   RETURNS ASCII VALUE IN E.  T35 FPGA CODE JUST RETURNS ASCII VALUE, SO THERE WILL BE NO
+;   RETURNS ASCII VALUE IN E.  FPGA CODE JUST RETURNS ASCII VALUE, SO THERE WILL BE NO
 ;   SPECIAL VALUES LIKE PGUP, ARROWS, FUNCTION KEYS, ETC.
 ;__________________________________________________________________________________________________
 ;
