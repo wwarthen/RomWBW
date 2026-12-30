@@ -162,7 +162,7 @@ file.  The top two files should not be modified.  To customize your
 build settings you should modify the default build settings 
 (config/<platform>_std.asm) or preferably create an optional custom 
 user settings file that includes the default build settings file (see 
-example Config/SBC_user.asm).
+example Config/RCZ80_user.asm).
 
 By creating a custom user settings file, you are less likely to be
 impacted by future changes because you will only be inheriting most
