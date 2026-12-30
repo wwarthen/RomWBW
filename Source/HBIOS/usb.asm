@@ -39,7 +39,8 @@ _CH376_DAT_PORT_ADDR	.EQU	_CH376_DATA_PORT
 _CH376_CMD_PORT_ADDR	.EQU	_CH376_COMMAND_PORT
 _USB_MOD_LEDS_ADDR	.EQU	_USB_MODULE_LEDS
 
-_print_string	.EQU	PRTSTR
+_print_string:
+	JP	PRTSTR
 
 _print_hex:
 	LD	A, L
@@ -158,7 +159,8 @@ _delay_short:
 	JP	VDELAY
 ;
 ; DELAY approx 1/2 second
-_delay_medium	.EQU	LDELAY
+_delay_medium:
+	JP	LDELAY
 
 #include "./ch376-native/cruntime.asm"
 #include "./ch376-native/base-drv.asm"
