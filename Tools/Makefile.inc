@@ -123,6 +123,30 @@ endef
 	$(call HITECHSTATUS,[ -s $@ ] && [ $$MISS -eq 0 ])
 endif
 
+#
+# Turbo Pascal 3.01A (CP/M-80) under zxcc, for programs with USETPASCAL = 1.
+# tpc types the menu keys of TURBO.COM, the compiler files stay in
+# Source/Images/d_tpascal/u0 and the .com is written next to the .pas
+# Linux and MacOS only for now (tpc is built from Tools/unix/tpc)
+#
+ifdef USETPASCAL
+TPC=$(BINDIR)/tpc
+export ZXCC
+export TPDIR=$(TREEROOT)/Source/Images/d_tpascal/u0/
+
+%.com: %.pas
+	@rm -f $@
+	@printf "[  TPC  ] ==> %-30s " "$@"
+	@if OUT=$$($(TPC) $< -o $@ 2>&1) && [ -s $@ ] ; then \
+		printf "[ \033[32mOK\033[0m ]\n" ; \
+	else \
+		printf "[ \033[31mFAIL\033[0m ]\n" ; \
+		echo "$$OUT" ; \
+		rm -f $@ ; \
+		exit 1 ; \
+	fi
+endif
+
 %.com: %.asm
 	@if [ "$(USETASM)" = 1 ] ; then \
 		$(TASM) $(TASMFLAGS) $< $@ $*.lst ; \

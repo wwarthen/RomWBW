@@ -29,6 +29,7 @@ call :clean ZDE || exit /b
 call :clean devlist || exit /b
 call :clean sysconf || exit /b
 call :clean rzsz || exit /b
+call :clean Pascal || exit /b
 
 goto :eof
 

@@ -62,6 +62,13 @@ Win32 Disk Imager:
 Program which can read or write hard disk images directly to or 
 from CF Cards or SD Cards.
 
+tpc:
+
+Batch front end for Turbo Pascal 3.01A (CP/M-80).  It runs TURBO.COM
+(Source/Images/d_tpascal) under zxcc (with --pipe on Windows) and types
+the menu keys to compile a .pas file to a CP/M .com file.  Used by
+Source/Apps/Pascal.  See tpc/ReadMe.txt.
+
 zxcc:
 
 A port of zxcc for Windows.  This program is a command line 
