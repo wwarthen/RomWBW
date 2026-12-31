@@ -16,6 +16,17 @@ reflect the changes made here.
 To build under Open Watcom, use Build-OW.cmd.  To build under Microsoft Visual C,
 use Build-VC.cmd.  To build under Linux or MacOS, use the Makefile.
 
+--pipe:
+
+When zxcc's input and output are pipes read and written by another program,
+put --pipe before the CP/M program name, for example 'zxcc --pipe TURBO'.
+On Windows, output is then written at once instead of being held in the stdio
+buffer, and a key is reported as waiting only when the pipe has data (without
+it, a program that checks for a key always sees one).  This is how a driver
+such as tpc can type the menu keys of a CP/M program and wait for its prompts.
+On Linux and MacOS zxcc already works this way, so the option has no effect
+there.  Without --pipe nothing changes.
+
 The GPL status of everything remains in place and carries forward.
 
 December 5, 2014
