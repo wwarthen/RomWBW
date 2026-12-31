@@ -72,7 +72,7 @@ ifndef ROM
 
     ifneq ($(REAL_GOALS),)
         # Below is a little funky -- accommodating old version of make on MacOS
-        ROMSEL := $(shell ROMFILE="$(ROMFILE)" ROM_PLATFORM="$(ROM_PLATFORM)" ROM_CONFIG="$(ROM_CONFIG)" sh ./RomSel.sh </dev/tty >&2 && echo OK)
+        ROMSEL := $(shell ROMFILE="$(ROMFILE)" ROM_PLATFORM="$(ROM_PLATFORM)" ROM_CONFIG="$(ROM_CONFIG)" sh ./RomSel.sh >&2 && echo OK)
         ifeq ($(ROMSEL),OK)
             include $(ROMFILE)
         else
