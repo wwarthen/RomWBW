@@ -9,7 +9,7 @@ Files
 
 Use
 
-  tpc [-v] [-t SECONDS] [-o out.com] prog.pas
+  tpc [-v] [-t SECONDS] [-e HEX] [-o out.com] prog.pas
 
 TURBO.COM (Source\Images\d_tpascal\u0) is a menu program with no command
 line.  tpc runs it under zxcc in the directory of the source file and types
@@ -18,6 +18,9 @@ compile), waiting for each prompt.  The result is a CP/M .com file.  Exit
 status 0 is a good compile, 1 a compile error (message on stderr), 2 any
 other failure.  The compiler files are used in place, not copied.
 Source\Apps\Pascal\Build.cmd shows how to call it.
+
+-e sets the End address of the compile (hex, up to 4 digits, for example
+-e C000).  Without it the compiler default is used.
 
 The source name must be 1 to 8 letters, digits or underscores before the
 dot, because it is also the CP/M file name.

@@ -6,7 +6,10 @@
  * waiting for each prompt before the next key (a key typed while TURBO
  * compiles is taken as "Abort compilation").
  *
- *   tpc [-v] [-t SECONDS] [-o out.com] prog.pas
+ *   tpc [-v] [-t SECONDS] [-e HEX] [-o out.com] prog.pas
+ *
+ * -e sets the compile End address (hex, up to 4 digits).  Without it the
+ * compiler default is used, which under zxcc is too high for RomWBW.
  *
  * Exit status: 0 compiled, 1 compile error (message on stderr),
  *              2 other failure (unexpected screen, timeout, missing file).
@@ -445,6 +448,9 @@ static const char *m_work(const char *s, const char **st)   { return literal(s, 
 static const char *m_load(const char *s, const char **st)   { return prompt_after(s, "Loading ", st); }
 static const char *m_opts(const char *s, const char **st)   { return literal(s, "compile -> ", st); }
 static const char *m_comf(const char *s, const char **st)   { return literal(s, "compile -> Com-file", st); }
+static char end_want[32];
+static const char *m_endp(const char *s, const char **st)   { return literal(s, "End address: ", st); }
+static const char *m_endset(const char *s, const char **st) { return literal(s, end_want, st); }
 static const char *m_data(const char *s, const char **st)   { return prompt_after(s, "Data:", st); }
 
 /* Compiling, spaces, -->, spaces, the file name */
@@ -547,20 +553,35 @@ static void trailing_sep(char *p, size_t room)
 
 int main(int argc, char **argv)
 {
-	const char *out = NULL, *src = NULL;
+	const char *out = NULL, *src = NULL, *endaddr = NULL;
 	int timeout = 90, opt;
 
 	/* Options may come before or after the file name, so no getopt. */
 	for (opt = 1; opt < argc; opt++) {
 		if (!strcmp(argv[opt], "-v")) verbose = 1;
 		else if (!strcmp(argv[opt], "-t") && opt + 1 < argc) timeout = atoi(argv[++opt]);
+		else if (!strcmp(argv[opt], "-e") && opt + 1 < argc) endaddr = argv[++opt];
 		else if (!strcmp(argv[opt], "-o") && opt + 1 < argc) out = argv[++opt];
 		else if (argv[opt][0] != '-' && !src) src = argv[opt];
 		else src = NULL, opt = argc;
 	}
 	if (!src) {
-		fputs("usage: tpc [-v] [-t SECONDS] [-o out.com] prog.pas\n", stderr);
+		fputs("usage: tpc [-v] [-t SECONDS] [-e HEX] [-o out.com] prog.pas\n", stderr);
 		return 2;
+	}
+
+	char endhex[8] = "";
+	if (endaddr) {
+		size_t n = strlen(endaddr), i;
+		if (n < 1 || n > 4) n = 0;
+		for (i = 0; i < n; i++) if (!isxdigit((unsigned char)endaddr[i])) n = 0;
+		if (!n) {
+			fputs("tpc: -e needs a hex address of 1 to 4 digits\n", stderr);
+			return 2;
+		}
+		for (i = 0; i < n; i++) endhex[i] = (char)toupper((unsigned char)endaddr[i]);
+		/* TURBO shows the value as 4 digits */
+		snprintf(end_want, sizeof end_want, "End   address: %04X (", (unsigned)strtoul(endhex, NULL, 16));
 	}
 
 	char zxcc[1100], cpm[1100], tpd[1100];
@@ -632,6 +653,13 @@ int main(int argc, char **argv)
 	expect(m_opts, "options menu", 20);
 	sendkeys("C");
 	expect(m_comf, "Com-file selected", 20);
+	if (endaddr) {
+		sendkeys("E");
+		expect(m_endp, "End address prompt", 20);
+		snprintf(tmp, sizeof tmp, "%s\r", endhex);
+		sendkeys(tmp);
+		expect(m_endset, "End address set", 20);
+	}
 	sendkeys("Q");
 	expect(m_menu, "main menu after options", 20);
 
