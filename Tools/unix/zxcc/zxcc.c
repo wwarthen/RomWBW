@@ -5,6 +5,7 @@
 char* progname;
 char** argv;
 int argc;
+int pipe_mode;
 
 byte cpm_drive;
 byte cpm_user;
@@ -272,6 +273,17 @@ int main(int ac, char** av)
 	 */
 	while ((str = strpbrk(progname, DIRSEP)))
 		progname = str + 1;
+
+	/* --pipe, before the CP/M program name: the console is a pipe read by
+	 * another program, not a person.  See cout() and cstat() in zxcbdos.c.
+	 */
+	if (argc > 1 && !strcmp(argv[1], "--pipe"))
+	{
+		pipe_mode = 1;
+		argv[1] = argv[0];
+		argv++;
+		argc--;
+	}
 
 #ifdef DEBUG
 	fprintf(stderr, "\n\n");

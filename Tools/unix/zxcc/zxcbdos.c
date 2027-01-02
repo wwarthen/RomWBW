@@ -4,6 +4,8 @@
 
 #ifndef _WIN32
 #include <sys/ioctl.h>
+#else
+#include <windows.h>
 #endif
 
 /* Line input */
@@ -97,10 +99,21 @@ int cpm_bdos_6(byte e)
 #endif
 
 #ifdef _WIN32
+/* With --pipe the console is a pipe read by another program, as it is on unix:
+ * characters are written at once, not held in the stdio buffer, and a key is
+ * waiting only when the pipe has data.
+ */
 byte cin()
 {
 	if (_isatty(STDIN_FILENO))
 		return getch();
+	else if (pipe_mode)
+	{
+		byte c = 0;
+
+		_read(STDIN_FILENO, &c, 1);
+		return c;
+	}
 	else
 		return getchar();
 }
@@ -109,6 +122,8 @@ void cout(byte c)
 {
 	if (_isatty(STDOUT_FILENO))
 		putch(c);
+	else if (pipe_mode)
+		_write(STDOUT_FILENO, &c, 1);
 	else
 		putchar(c);
 }
@@ -117,6 +132,16 @@ int cstat()
 {
 	if (_isatty(STDIN_FILENO))
 		return _kbhit() ? 0xFF : 0;
+	else if (pipe_mode)
+	{
+		DWORD avail = 0;
+		HANDLE h = (HANDLE)_get_osfhandle(STDIN_FILENO);
+
+		if (PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL))
+			return avail ? 0xFF : 0;
+		/* a disk file has data until its end, anything else has none waiting */
+		return GetFileType(h) == FILE_TYPE_DISK ? 0xFF : 0;
+	}
 	else
 		return 0xFF;
 }

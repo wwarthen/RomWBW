@@ -134,6 +134,7 @@ void term_reset(void);
 extern char *progname;
 extern char **argv;
 extern int argc;
+extern int pipe_mode; /* --pipe: console input and output are pipes */
 extern byte RAM[65536]; /* The Z80's address space */
 
 /* Z80 CPU emulation */
