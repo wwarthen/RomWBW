@@ -22,6 +22,23 @@ Source\Apps\Pascal\Build.cmd shows how to call it.
 -e sets the End address of the compile (hex, up to 4 digits, for example
 -e C000).  Without it the compiler default is used.
 
+WARNING: the End address that the compiler offers by default comes from the
+top of memory, and that is different under zxcc and on a real RomWBW CP/M
+system.  The options menu shows these values (hex):
+
+                      zxcc      RomWBW CP/M 2.2 (real hardware)
+  Start  default      20E3      20E3
+         minimum      20E3      20E3
+  End    default      FB42      ED42
+         maximum      FE06      F006
+
+A program compiled without -e gets the zxcc default FB42, which is above the
+real maximum F006.  On a real system it either stops with "Not enough
+memory", or, if it uses memory that high, it overwrites the CBIOS disk
+buffers.  Always give -e for a program that will run on real hardware, with
+an address no higher than C000.  Without -e the .com file is only good for
+running under zxcc.
+
 The source name must be 1 to 8 letters, digits or underscores before the
 dot, because it is also the CP/M file name.
 
